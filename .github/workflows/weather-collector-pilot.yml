@@ -1,0 +1,37 @@
+name: Weather collector pilot probe
+on:
+  push:
+    branches: [agent/chatgpt-weather-collector]
+    paths: ['.github/workflows/weather-collector-pilot.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Probe public pilot endpoints and validate evidence
+        shell: bash
+        run: |
+          mkdir -p evidence
+          base=https://dds-weather-collector.onrender.com
+          for item in health forecast image/cwa; do
+            name=${item//\//-}
+            curl --fail --show-error --silent --max-time 100 "$base/$item" -o "evidence/$name" || echo "FAIL $item"
+          done
+          python - <<'PY'
+          import json, datetime, pathlib
+          p=pathlib.Path('evidence/forecast')
+          if not p.exists(): raise SystemExit('FAIL no forecast')
+          d=json.loads(p.read_text())
+          for f in d['forecasts']:
+              age=(datetime.datetime.now(datetime.timezone.utc)-datetime.datetime.fromisoformat(f['retrieved_at'])).total_seconds()
+              print(json.dumps(dict(model=f['model'],age_seconds=age,status=f['status'],units=f.get('units'),target=f.get('target'),model_init_utc=f.get('model_init_utc'))))
+              assert 0 <= age <= 1800 and f['status']=='PASS' and len(f['target'])==10
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: weather-pilot-evidence
+          path: evidence/
+          retention-days: 3
