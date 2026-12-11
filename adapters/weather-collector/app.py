@@ -57,12 +57,20 @@ def collect():
             fs=[pool.submit(forecast,m) for m in ("gfs_seamless","ecmwf_ifs025")]
             sat=pool.submit(image_result,"cwa",CWA); tt=pool.submit(tropical)
             data={"schema":"dds.weather.pilot.v1","retrieved_at":now(),"forecasts":[f.result() for f in fs],"cwa_satellite":sat.result(),"tropical_tidbits":tt.result(),"limitations":["No CWA town API credentials configured","No model run metadata verified","No historical persistence; cache is ephemeral","No automated image interpretation or Playwright yet"]}
+        # Bounded public forecast evidence for the DDS Render log adapter.
+        for forecast_data in data["forecasts"]:
+            print(json.dumps({"event":"dds_forecast_evidence","retrieved_at":forecast_data.get("retrieved_at"),"model":forecast_data["model"],"status":forecast_data["status"],"url":forecast_data.get("url"),"sha256":forecast_data.get("sha256"),"model_init_utc":forecast_data.get("model_init_utc"),"units":forecast_data.get("units"),"target":forecast_data.get("target"),"error":forecast_data.get("error")},ensure_ascii=False,allow_nan=False),flush=True)
         CACHE.update(monotonic=time.monotonic(),data=data)
         print(json.dumps({"event":"collection","retrieved_at":data["retrieved_at"],"forecasts":[{"model":x["model"],"status":x["status"],"error":x.get("error")} for x in data["forecasts"]],"cwa":data["cwa_satellite"],"tt":data["tropical_tidbits"]},ensure_ascii=False),flush=True)
         return data
 class Handler(BaseHTTPRequestHandler):
     def send(self,status,body,mime):
         self.send_response(status); self.send_header("Content-Type",mime); self.send_header("Content-Length",str(len(body))); self.send_header("Cache-Control","no-store"); self.end_headers(); self.wfile.write(body)
+    def do_HEAD(self):
+        p=urlparse(self.path).path
+        self.send_response(200 if p in ("/","/health","/forecast") else 404)
+        self.send_header("Cache-Control","no-store")
+        self.end_headers()
     def do_GET(self):
         p=urlparse(self.path).path
         if p=="/health": return self.send(200,b'{"status":"ok","pilot":true}',"application/json")
@@ -74,4 +82,11 @@ class Handler(BaseHTTPRequestHandler):
         # TT third-party images are not redistributed through the public service.
         return self.send(404,b'{"error":"not found"}',"application/json")
 if __name__=="__main__":
+    # Collect once on startup and periodically while the free instance is awake.
+    def refresh():
+        while True:
+            try: collect()
+            except Exception as e: print(json.dumps({"event":"refresh_error","error":str(e)}),flush=True)
+            time.sleep(1800)
+    threading.Thread(target=refresh,daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0",int(os.environ.get("PORT","10000"))),Handler).serve_forever()
