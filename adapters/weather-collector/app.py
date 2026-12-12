@@ -4,6 +4,8 @@ from datetime import datetime, timezone, timedelta
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlencode, urljoin, urlparse
 from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+from email.utils import parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from PIL import Image
 TZ=timezone(timedelta(hours=8))
@@ -14,6 +16,9 @@ FIELDS="temperature_2m,dew_point_2m,cloud_cover,cloud_cover_low,cloud_cover_mid,
 LOCK=threading.Lock()
 CACHE={}
 IMAGES={}
+LAST_GOOD={}
+RETRY_AT={}
+FAIL_COUNT={}
 def now(): return datetime.now(timezone.utc).isoformat()
 def fetch(url,limit=12_000_000):
     with urlopen(Request(url,headers={"User-Agent":"DDSWeatherCollector/0.1 (personal weather research)","Accept":"*/*"}),timeout=15) as r:
@@ -22,13 +27,33 @@ def fetch(url,limit=12_000_000):
         return b,{"url":r.url,"http_status":r.status,"content_type":r.headers.get("Content-Type"),"last_modified":r.headers.get("Last-Modified"),"retrieved_at":now(),"sha256":hashlib.sha256(b).hexdigest()}
 def forecast(model):
     url=BASE+"?"+urlencode({"latitude":24.42,"longitude":120.87,"elevation":754,"hourly":",".join(FIELDS),"models":model,"timezone":"Asia/Taipei","wind_speed_unit":"ms","forecast_days":7})
+    if time.monotonic()<RETRY_AT.get(model,0):
+        return {**LAST_GOOD.get(model,{}),"status":"PARTIAL" if model in LAST_GOOD else "FAIL","model":model,"stale":True,"error":"rate-limit cooldown active","attempted_at":now()}
     try:
         b,meta=fetch(url); d=json.loads(b); h=d["hourly"]; ts=h["time"]
         if not ts or any(len(h.get(k,[]))!=len(ts) for k in FIELDS): raise ValueError("missing or mismatched hourly fields")
         target=[{ "time":t, **{k:h[k][i] for k in FIELDS}} for i,t in enumerate(ts) if "2026-12-14T20:00"<=t<="2026-12-15T05:00"]
         complete=len(target)==10 and all(all(row[k] is not None for k in FIELDS) for row in target)
-        return {**meta,"status":"PASS" if complete else "PARTIAL","model":model,"model_init_utc":None,"location_note":"Approximate Dahu coordinates, elevation override; not surveyed rooftop","units":d.get("hourly_units"),"target":target,"hourly":h}
-    except Exception as e: return {"status":"FAIL","model":model,"url":url,"retrieved_at":now(),"error":str(e)}
+        result={**meta,"status":"PASS" if complete else "PARTIAL","model":model,"model_init_utc":None,"location_note":"Approximate Dahu coordinates, elevation override; not surveyed rooftop","units":d.get("hourly_units"),"target":target,"hourly":h}
+        if complete:
+            LAST_GOOD[model]=result
+            FAIL_COUNT.pop(model,None)
+            RETRY_AT.pop(model,None)
+        return result
+    except Exception as e:
+        if isinstance(e,HTTPError) and e.code==429:
+            count=FAIL_COUNT.get(model,0)+1
+            FAIL_COUNT[model]=count
+            delay=min(21600,1800*2**min(count-1,4))
+            retry=e.headers.get("Retry-After","") if e.headers else ""
+            try: delay=max(delay,int(retry))
+            except ValueError:
+                try: delay=max(delay,(parsedate_to_datetime(retry)-datetime.now(timezone.utc)).total_seconds())
+                except (ValueError,TypeError,OverflowError): pass
+            RETRY_AT[model]=time.monotonic()+delay
+        if model in LAST_GOOD:
+            return {**LAST_GOOD[model],"status":"PARTIAL","stale":True,"attempted_at":now(),"error":str(e)}
+        return {"status":"FAIL","model":model,"url":url,"retrieved_at":now(),"error":str(e)}
 def image_result(name,url):
     try:
         b,meta=fetch(url)
@@ -78,7 +103,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200,json.dumps(collect(),ensure_ascii=False,allow_nan=False).encode(),"application/json")
         if p=="/image/cwa":
             collect()
-            if "cwa" in IMAGES: return self.send(200,*IMAGES["cwa"])
+            if "cwa" in IMAGES and CACHE["data"]["cwa_satellite"]["status"]!="FAIL": return self.send(200,*IMAGES["cwa"])
         # TT third-party images are not redistributed through the public service.
         return self.send(404,b'{"error":"not found"}',"application/json")
 if __name__=="__main__":
