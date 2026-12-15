@@ -678,9 +678,10 @@ def _compute_station_pair_metrics(
     obs_hours: Mapping[str, Mapping[str, Any]],
     selected_fcst: Mapping[str, Mapping[str, Any]],
     expected_set: set[str],
-) -> Tuple[int, Dict[str, Dict[str, Any]], int]:
+) -> Tuple[int, int, Dict[str, Dict[str, Any]], int]:
     var_pairs: Dict[str, List[Tuple[float, float]]] = {v: [] for v in PAIRABLE_NUMERIC_VARS}
     paired_hours = 0
+    paired_hours_with_variables = 0
     for hr in sorted(expected_set):
         o_row = obs_hours.get(hr)
         f_row = selected_fcst.get(hr)
@@ -689,14 +690,18 @@ def _compute_station_pair_metrics(
         paired_hours += 1
         o_vars = o_row.get("variables") or {}
         f_vars = f_row.get("variables") or {}
+        hour_has_var_pair = False
         for v in PAIRABLE_NUMERIC_VARS:
             ov = o_vars.get(v)
             fv = f_vars.get(v)
             if ov is not None and fv is not None:
                 var_pairs[v].append((float(ov), float(fv)))
+                hour_has_var_pair = True
+        if hour_has_var_pair:
+            paired_hours_with_variables += 1
     var_metrics = {v: compute_variable_metrics(pairs) for v, pairs in var_pairs.items()}
     paired_var_samples = sum(m["n_paired"] for m in var_metrics.values())
-    return paired_hours, var_metrics, paired_var_samples
+    return paired_hours, paired_hours_with_variables, var_metrics, paired_var_samples
 
 
 def run_backtest_report(
@@ -807,7 +812,6 @@ def run_backtest_report(
     # Evaluate pre-event forecast selection and strict location/station pairing
     model_summaries: Dict[str, Any] = {}
     total_paired_samples = 0
-    matched_station_hours_global: set[Tuple[str, str]] = set()
     total_fallback_paired_samples = 0
     fallback_station_ids_global: set[str] = set()
     fallback_reference_types_used: set[str] = set()
@@ -881,14 +885,12 @@ def run_backtest_report(
                 if len(matches) != 1 or matches[0][0] != loc_key:
                     continue
                 _, match_rule, eligible_obs_hours, excluded_row_hours = matches[0]
-                paired_hours, var_metrics, paired_var_samples = _compute_station_pair_metrics(
+                paired_hours, paired_hours_with_variables, var_metrics, paired_var_samples = _compute_station_pair_metrics(
                     obs_hours=eligible_obs_hours,
                     selected_fcst=selected_fcst,
                     expected_set=expected_set,
                 )
                 total_paired_samples += paired_var_samples
-                for hr in eligible_obs_hours.keys():
-                    matched_station_hours_global.add((sid, hr))
                 s_ctx = station_contexts[sid]
                 validated_ref_type = (
                     "validated_township_match"
@@ -912,6 +914,7 @@ def run_backtest_report(
                     "included_in_precision_metrics": True,
                     "observed_hours": len(eligible_obs_hours),
                     "paired_hours": paired_hours,
+                    "paired_hours_with_variables": paired_hours_with_variables,
                     "expected_hours": n_expected_hours,
                     "hour_coverage_pct": round(100.0 * paired_hours / n_expected_hours, 1) if n_expected_hours else "N/A",
                     "excluded_row_hours": excluded_row_hours,
@@ -938,7 +941,7 @@ def run_backtest_report(
                     fb_obs_hours = obs_by_station[sid]
                     fb_excluded_rows = {}
 
-                fb_paired_hours, fb_var_metrics, fb_paired_samples = _compute_station_pair_metrics(
+                fb_paired_hours, fb_paired_hours_with_vars, fb_var_metrics, fb_paired_samples = _compute_station_pair_metrics(
                     obs_hours=fb_obs_hours,
                     selected_fcst=selected_fcst,
                     expected_set=expected_set,
@@ -961,6 +964,7 @@ def run_backtest_report(
                     "eligible_for_wp08_calibration": False,
                     "observed_hours": len(fb_obs_hours),
                     "paired_hours": fb_paired_hours,
+                    "paired_hours_with_variables": fb_paired_hours_with_vars,
                     "expected_hours": n_expected_hours,
                     "hour_coverage_pct": round(100.0 * fb_paired_hours / n_expected_hours, 1) if n_expected_hours else "N/A",
                     "excluded_row_hours": fb_excluded_rows,
@@ -1016,8 +1020,68 @@ def run_backtest_report(
     decision_eval = evaluate_decision_outcomes(decisions, verified_outcomes)
 
     observed_station_hours = sum(len(h) for h in obs_by_station.values())
-    matched_observed_station_hours = len(matched_station_hours_global)
-    if total_paired_samples > 0 and matched_observed_station_hours >= n_expected_hours:
+
+    # Strict WP-07 PASS gate: withhold PASS whenever forecast/observation/paired-variable coverage is partial
+    # or any required paired hour is missing for any evaluated (model, location, matched_station).
+    pass_gate_failures: List[str] = []
+    evaluated_model_locations = 0
+    evaluated_station_pairs = 0
+    full_coverage_station_pairs = 0
+
+    if n_expected_hours == 0:
+        pass_gate_failures.append("empty_expected_window:0_hours")
+    if observed_station_hours == 0:
+        pass_gate_failures.append("zero_validated_observations")
+    if not model_summaries:
+        pass_gate_failures.append("zero_evaluated_forecast_models")
+
+    for model_name, m_summary in sorted(model_summaries.items()):
+        for safe_loc_key, loc_summary in sorted((m_summary.get("by_location") or {}).items()):
+            evaluated_model_locations += 1
+            fcst_hrs = loc_summary["pre_event_forecast_hours"]
+            if fcst_hrs < n_expected_hours:
+                pass_gate_failures.append(
+                    f"insufficient_forecast_coverage:{model_name}:{safe_loc_key}:{fcst_hrs}/{n_expected_hours}"
+                )
+            matched_stations = loc_summary.get("by_station") or {}
+            if not matched_stations:
+                pass_gate_failures.append(f"no_matched_stations:{model_name}:{safe_loc_key}")
+            for sid, st_entry in sorted(matched_stations.items()):
+                evaluated_station_pairs += 1
+                obs_hrs = st_entry["observed_hours"]
+                paired_hrs = st_entry["paired_hours"]
+                paired_var_hrs = st_entry["paired_hours_with_variables"]
+                station_full = True
+                if obs_hrs < n_expected_hours:
+                    station_full = False
+                    pass_gate_failures.append(
+                        f"insufficient_observation_coverage:{model_name}:{safe_loc_key}:{sid}:{obs_hrs}/{n_expected_hours}"
+                    )
+                if paired_hrs < n_expected_hours:
+                    station_full = False
+                    pass_gate_failures.append(
+                        f"insufficient_paired_hours:{model_name}:{safe_loc_key}:{sid}:{paired_hrs}/{n_expected_hours}"
+                    )
+                if paired_var_hrs < n_expected_hours:
+                    station_full = False
+                    pass_gate_failures.append(
+                        f"insufficient_paired_variable_hours:{model_name}:{safe_loc_key}:{sid}:{paired_var_hrs}/{n_expected_hours}"
+                    )
+                if station_full and fcst_hrs == n_expected_hours:
+                    full_coverage_station_pairs += 1
+
+    if evaluated_station_pairs == 0 and model_summaries and observed_station_hours > 0:
+        pass_gate_failures.append("zero_validated_station_pairs")
+
+    pass_gate_passed = (
+        n_expected_hours > 0
+        and total_paired_samples > 0
+        and evaluated_model_locations > 0
+        and evaluated_station_pairs > 0
+        and not pass_gate_failures
+    )
+
+    if pass_gate_passed:
         report_status = "PASS"
     elif observed_station_hours > 0 or len(fcst_by_model_loc_hour) > 0:
         report_status = "PARTIAL"
@@ -1041,6 +1105,10 @@ def run_backtest_report(
         missing_reasons.append(
             "Zero paired forecast/observation samples after enforcing strict location/station pairing rules (see models[*].excluded_stations and pairing_policy)."
         )
+    if report_status == "PARTIAL" and pass_gate_failures:
+        missing_reasons.append(
+            "PASS withheld due to partial forecast/observation coverage or missing required paired hours (see pass_gate.failure_reasons)."
+        )
 
     return {
         "schema": "dds.weather.backtest.v1",
@@ -1050,6 +1118,22 @@ def run_backtest_report(
         "window_end": window_end,
         "expected_hours_count": n_expected_hours,
         "status": report_status,
+        "pass_gate": {
+            "passed": pass_gate_passed,
+            "status": report_status,
+            "required_paired_hours_per_station": n_expected_hours,
+            "min_required_coverage_pct": 100.0,
+            "evaluated_model_location_count": evaluated_model_locations,
+            "evaluated_station_pair_count": evaluated_station_pairs,
+            "full_coverage_station_pair_count": full_coverage_station_pairs,
+            "failure_reasons": pass_gate_failures,
+            "policy": (
+                "PASS requires 100% pre-event forecast coverage and 100% paired observation/variable-hour coverage "
+                "(observed_hours == paired_hours == paired_hours_with_variables == expected_hours > 0) for every "
+                "evaluated model/location and matched precision station; partial coverage or missing required paired "
+                "hours withholds PASS and emits PARTIAL with explicit failure_reasons."
+            ),
+        },
         "require_pre_event_forecast": require_pre_event_forecast,
         "observed_station_count": len(obs_by_station),
         "observed_station_hours": observed_station_hours,

@@ -855,6 +855,161 @@ class BacktestAndDecisionTests(unittest.TestCase):
                 reference_type="unlabeled_proxy",
             )
 
+    def test_pass_gate_withholds_pass_on_partial_coverage_and_allows_full_coverage(self) -> None:
+        slots = generate_expected_hourly_slots("2026-12-14T20:00:00+08:00", "2026-12-14T23:00:00+08:00")
+        self.assertEqual(len(slots), 4)
+
+        # Case A: Full observations (4/4) but partial forecast coverage (2/4) -> must NOT PASS
+        obs_full = [
+            {
+                "case_id": "BT-GATE",
+                "station_id": "C0E610",
+                "obs_time": slot,
+                "data_status": "OBSERVED",
+                "variables": {"temperature_c": 14.0},
+            }
+            for slot in slots
+        ]
+        fcst_partial = [
+            {
+                "case_id": "BT-GATE",
+                "model": "ecmwf_ifs025",
+                "location_key": "station:C0E610",
+                "valid_time": slot,
+                "acquired_at": "2026-12-14T04:00:00+00:00",
+                "variables": {"temperature_c": 14.5},
+            }
+            for slot in slots[:2]
+        ]
+        rep_partial_fcst = run_backtest_report(
+            case_id="BT-GATE",
+            window_start=slots[0],
+            window_end=slots[-1],
+            expected_hours=slots,
+            observations=obs_full,
+            forecasts=fcst_partial,
+            decisions=[],
+        )
+        self.assertEqual(rep_partial_fcst["status"], "PARTIAL")
+        self.assertFalse(rep_partial_fcst["pass_gate"]["passed"])
+        self.assertEqual(rep_partial_fcst["pass_gate"]["full_coverage_station_pair_count"], 0)
+        self.assertIn(
+            "insufficient_forecast_coverage:ecmwf_ifs025:station:C0E610:2/4",
+            rep_partial_fcst["pass_gate"]["failure_reasons"],
+        )
+        self.assertIn(
+            "insufficient_paired_hours:ecmwf_ifs025:station:C0E610:C0E610:2/4",
+            rep_partial_fcst["pass_gate"]["failure_reasons"],
+        )
+        self.assertTrue(
+            any("PASS withheld" in msg for msg in rep_partial_fcst["missing_evidence_reasons"])
+        )
+
+        # Case B: Two stations with 2/4 observed hours each (aggregate 4 >= 4) -> must NOT PASS
+        obs_split = [
+            {
+                "case_id": "BT-GATE",
+                "station_id": "C0E610",
+                "obs_time": slot,
+                "data_status": "OBSERVED",
+                "variables": {"temperature_c": 14.0},
+            }
+            for slot in slots[:2]
+        ] + [
+            {
+                "case_id": "BT-GATE",
+                "station_id": "C2F990",
+                "obs_time": slot,
+                "data_status": "OBSERVED",
+                "variables": {"temperature_c": 13.0},
+            }
+            for slot in slots[2:]
+        ]
+        fcst_point_full = [
+            {
+                "case_id": "BT-GATE",
+                "model": "gfs_seamless",
+                "location_key": "case:BT-GATE:elev_750m",
+                "valid_time": slot,
+                "acquired_at": "2026-12-14T04:00:00+00:00",
+                "variables": {"temperature_c": 14.0},
+            }
+            for slot in slots
+        ]
+        rep_split_obs = run_backtest_report(
+            case_id="BT-GATE",
+            window_start=slots[0],
+            window_end=slots[-1],
+            expected_hours=slots,
+            observations=obs_split,
+            forecasts=fcst_point_full,
+            decisions=[],
+            location_station_map={"case:BT-GATE:elev_750m": ["C0E610", "C2F990"]},
+        )
+        self.assertEqual(rep_split_obs["status"], "PARTIAL")
+        self.assertFalse(rep_split_obs["pass_gate"]["passed"])
+        self.assertIn(
+            "insufficient_paired_hours:gfs_seamless:case:BT-GATE:elev_750m:C0E610:2/4",
+            rep_split_obs["pass_gate"]["failure_reasons"],
+        )
+        self.assertIn(
+            "insufficient_paired_hours:gfs_seamless:case:BT-GATE:elev_750m:C2F990:2/4",
+            rep_split_obs["pass_gate"]["failure_reasons"],
+        )
+
+        # Case C: 4/4 paired timestamps, but 1 hour lacks any pairable numeric variable -> must NOT PASS
+        obs_missing_var = [
+            {
+                "case_id": "BT-GATE",
+                "station_id": "C0E610",
+                "obs_time": slot,
+                "data_status": "OBSERVED",
+                "variables": {"temperature_c": 14.0} if idx < 3 else {},
+            }
+            for idx, slot in enumerate(slots)
+        ]
+        fcst_full = [
+            {
+                "case_id": "BT-GATE",
+                "model": "ecmwf_ifs025",
+                "location_key": "station:C0E610",
+                "valid_time": slot,
+                "acquired_at": "2026-12-14T04:00:00+00:00",
+                "variables": {"temperature_c": 14.5},
+            }
+            for slot in slots
+        ]
+        rep_missing_var = run_backtest_report(
+            case_id="BT-GATE",
+            window_start=slots[0],
+            window_end=slots[-1],
+            expected_hours=slots,
+            observations=obs_missing_var,
+            forecasts=fcst_full,
+            decisions=[],
+        )
+        self.assertEqual(rep_missing_var["status"], "PARTIAL")
+        self.assertFalse(rep_missing_var["pass_gate"]["passed"])
+        self.assertIn(
+            "insufficient_paired_variable_hours:ecmwf_ifs025:station:C0E610:C0E610:3/4",
+            rep_missing_var["pass_gate"]["failure_reasons"],
+        )
+
+        # Case D: Full 4/4 pre-event forecast + 4/4 observed + 4/4 paired variable hours -> PASS
+        rep_full = run_backtest_report(
+            case_id="BT-GATE",
+            window_start=slots[0],
+            window_end=slots[-1],
+            expected_hours=slots,
+            observations=obs_full,
+            forecasts=fcst_full,
+            decisions=[],
+        )
+        self.assertEqual(rep_full["status"], "PASS")
+        self.assertTrue(rep_full["pass_gate"]["passed"])
+        self.assertEqual(rep_full["pass_gate"]["failure_reasons"], [])
+        self.assertEqual(rep_full["pass_gate"]["full_coverage_station_pair_count"], 1)
+
     def test_backtest_returns_na_on_missing_evidence(self) -> None:
         slots = generate_expected_hourly_slots("2026-12-14T20:00:00+08:00", "2026-12-15T05:00:00+08:00")
         report = run_backtest_report(
