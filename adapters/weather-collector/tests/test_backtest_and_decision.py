@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -13,8 +14,10 @@ from backtest import (
     DEFAULT_POINT_PAIRING_ALLOWED_ROLES,
     DEFAULT_POINT_PAIRING_MAX_DISTANCE_KM,
     DEFAULT_POINT_PAIRING_MAX_ELEVATION_DIFF_M,
+    FallbackStationReference,
     PointPairingPolicy,
     run_backtest_report,
+    sanitize_location_key,
 )
 from config import load_config
 from decision import (
@@ -514,6 +517,343 @@ class BacktestAndDecisionTests(unittest.TestCase):
             PointPairingPolicy(max_distance_km=-1.0, max_abs_elevation_diff_m=300.0, allowed_station_roles=("primary_elevation_match",))
         with self.assertRaises(ValueError):
             PointPairingPolicy(max_distance_km=15.0, max_abs_elevation_diff_m=300.0, allowed_station_roles=())
+
+    def test_adversarial_cwa_township_per_row_matching_excludes_mismatched_and_missing_town_hours(self) -> None:
+        slots = generate_expected_hourly_slots("2026-12-14T20:00:00+08:00", "2026-12-14T22:00:00+08:00")
+        observations = [
+            # Hour 20:00: mismatched town (must NOT be paired even though latest hour 22:00 matches 大湖鄉)
+            {
+                "case_id": "BT-ADV-TOWN",
+                "station_id": "K2E710",
+                "station_name": "苗改生物防治研究中心",
+                "town": "泰安鄉",
+                "obs_time": "2026-12-14T20:00:00+08:00",
+                "data_status": "OBSERVED",
+                "variables": {"temperature_c": 5.0},
+            },
+            # Hour 21:00: missing town on row (must NOT inherit 大湖鄉 from latest hour or station_metadata)
+            {
+                "case_id": "BT-ADV-TOWN",
+                "station_id": "K2E710",
+                "station_name": "苗改生物防治研究中心",
+                "town": None,
+                "obs_time": "2026-12-14T21:00:00+08:00",
+                "data_status": "OBSERVED",
+                "variables": {"temperature_c": 99.0},
+            },
+            # Hour 22:00: valid matching town 大湖鄉 (ONLY this hour should pair)
+            {
+                "case_id": "BT-ADV-TOWN",
+                "station_id": "K2E710",
+                "station_name": "苗改生物防治研究中心",
+                "town": "大湖鄉",
+                "obs_time": "2026-12-14T22:00:00+08:00",
+                "data_status": "OBSERVED",
+                "variables": {"temperature_c": 16.0},
+            },
+            # Station whose row town is None even though station_metadata says 大湖鄉 -> must fail closed
+            {
+                "case_id": "BT-ADV-TOWN",
+                "station_id": "C0META",
+                "station_name": "僅有中繼資料測站",
+                "town": None,
+                "obs_time": "2026-12-14T22:00:00+08:00",
+                "data_status": "OBSERVED",
+                "variables": {"temperature_c": 16.0},
+            },
+        ]
+        forecasts = [
+            {
+                "case_id": "BT-ADV-TOWN",
+                "source": "cwa_s3_opendata",
+                "model": "cwa_F-D0047-013",
+                "location_key": "township:10005080:大湖鄉",
+                "valid_time": slot,
+                "acquired_at": "2026-12-14T04:00:00+00:00",
+                "variables": {"temperature_c": 17.0},
+                "provenance": {"geocode": "10005080", "town_name": "大湖鄉"},
+            }
+            for slot in slots
+        ]
+        report = run_backtest_report(
+            case_id="BT-ADV-TOWN",
+            window_start="2026-12-14T20:00:00+08:00",
+            window_end="2026-12-14T22:00:00+08:00",
+            expected_hours=slots,
+            observations=observations,
+            forecasts=forecasts,
+            decisions=[],
+            station_metadata={
+                "K2E710": {"town": "大湖鄉"},
+                "C0META": {"town": "大湖鄉"},
+            },
+        )
+        m = report["models"]["cwa_F-D0047-013"]
+        self.assertEqual(list(m["by_station"].keys()), ["K2E710"])
+        self.assertNotIn("C0META", m["by_station"])
+        self.assertIn("missing_row_town", m["excluded_stations"]["C0META"])
+
+        st = m["by_station"]["K2E710"]
+        # Only 22:00+08:00 (14:00Z) matched -> paired_hours=1, observed_hours=1, MAE=1.0 (not distorted by 5.0 or 99.0)
+        self.assertEqual(st["observed_hours"], 1)
+        self.assertEqual(st["paired_hours"], 1)
+        self.assertEqual(st["variables"]["temperature_c"]["n_paired"], 1)
+        self.assertEqual(st["variables"]["temperature_c"]["mae"], 1.0)
+        self.assertEqual(st["variables"]["temperature_c"]["bias"], 1.0)
+        self.assertEqual(
+            st["excluded_row_hours"],
+            {
+                "2026-12-14T12:00:00+00:00": "conflicting_row_town",
+                "2026-12-14T13:00:00+00:00": "missing_row_town",
+            },
+        )
+        # Excluded mismatched/missing-town rows must not inflate status to PASS
+        self.assertEqual(report["status"], "PARTIAL")
+
+        # Reverse order without station_metadata: latest hour mismatches while earlier hour matches
+        rev_report = run_backtest_report(
+            case_id="BT-ADV-TOWN",
+            window_start="2026-12-14T20:00:00+08:00",
+            window_end="2026-12-14T22:00:00+08:00",
+            expected_hours=slots,
+            observations=[
+                {
+                    "case_id": "BT-ADV-TOWN",
+                    "station_id": "K2E710",
+                    "town": "大湖鄉",
+                    "obs_time": "2026-12-14T20:00:00+08:00",
+                    "data_status": "OBSERVED",
+                    "variables": {"temperature_c": 16.0},
+                },
+                {
+                    "case_id": "BT-ADV-TOWN",
+                    "station_id": "K2E710",
+                    "town": "泰安鄉",
+                    "obs_time": "2026-12-14T22:00:00+08:00",
+                    "data_status": "OBSERVED",
+                    "variables": {"temperature_c": 5.0},
+                },
+            ],
+            forecasts=forecasts,
+            decisions=[],
+        )
+        rev_st = rev_report["models"]["cwa_F-D0047-013"]["by_station"]["K2E710"]
+        self.assertEqual(rev_st["paired_hours"], 1)
+        self.assertEqual(rev_st["variables"]["temperature_c"]["mae"], 1.0)
+        self.assertEqual(
+            rev_st["excluded_row_hours"],
+            {"2026-12-14T14:00:00+00:00": "row_township_mismatch:泰安鄉!=大湖鄉"},
+        )
+
+    def test_adversarial_sensitive_location_keys_are_redacted_across_all_diagnostics(self) -> None:
+        slots = generate_expected_hourly_slots("2026-12-14T20:00:00+08:00", "2026-12-14T20:00:00+08:00")
+        raw_coord_unmapped = "24.381234,120.901234"
+        raw_coord_case_suffix = "case:BT-PRIV:lat24.381234_lon120.901234"
+        raw_coord_case_mismatch = "case:24.381234,120.901234:elev_750m"
+        raw_secret_mapped = "poi:苗栗大湖秘密巷99號_CWA-SECRET-99999999"
+
+        observations = [
+            {
+                "case_id": "BT-PRIV",
+                "station_id": "C0E610",
+                "obs_time": "2026-12-14T20:00:00+08:00",
+                "data_status": "OBSERVED",
+                "variables": {"temperature_c": 14.0},
+            },
+            {
+                "case_id": "BT-PRIV",
+                "station_id": "K2E710",
+                "obs_time": "2026-12-14T20:00:00+08:00",
+                "data_status": "OBSERVED",
+                "variables": {"temperature_c": 18.0},
+            },
+        ]
+        forecasts = [
+            # Unmapped raw coordinate key
+            {
+                "case_id": "BT-PRIV",
+                "model": "gfs_seamless",
+                "location_key": raw_coord_unmapped,
+                "valid_time": "2026-12-14T20:00:00+08:00",
+                "acquired_at": "2026-12-14T04:00:00+00:00",
+                "variables": {"temperature_c": 14.0},
+            },
+            # Case-mismatched key embedding coordinates in case slot
+            {
+                "case_id": "BT-PRIV",
+                "model": "gfs_seamless",
+                "location_key": raw_coord_case_mismatch,
+                "valid_time": "2026-12-14T20:00:00+08:00",
+                "acquired_at": "2026-12-14T04:00:00+00:00",
+                "variables": {"temperature_c": 14.0},
+            },
+            # Point forecast embedding coordinates in suffix (unmapped -> fails closed and appears in excluded_stations)
+            {
+                "case_id": "BT-PRIV",
+                "model": "ecmwf_ifs025",
+                "location_key": raw_coord_case_suffix,
+                "valid_time": "2026-12-14T20:00:00+08:00",
+                "acquired_at": "2026-12-14T04:00:00+00:00",
+                "variables": {"temperature_c": 14.5},
+            },
+            # Explicitly mapped arbitrary key containing private address & secret token
+            {
+                "case_id": "BT-PRIV",
+                "model": "custom_nwp",
+                "location_key": raw_secret_mapped,
+                "valid_time": "2026-12-14T20:00:00+08:00",
+                "acquired_at": "2026-12-14T04:00:00+00:00",
+                "variables": {"temperature_c": 15.0},
+            },
+        ]
+        report = run_backtest_report(
+            case_id="BT-PRIV",
+            window_start="2026-12-14T20:00:00+08:00",
+            window_end="2026-12-14T20:00:00+08:00",
+            expected_hours=slots,
+            observations=observations,
+            forecasts=forecasts,
+            decisions=[],
+            location_station_map={raw_secret_mapped: ["C0E610"]},
+        )
+        serialized = json.dumps(report, ensure_ascii=False)
+        for sensitive in (
+            "24.381234",
+            "120.901234",
+            "秘密巷99號",
+            "CWA-SECRET-99999999",
+            raw_coord_unmapped,
+            raw_coord_case_suffix,
+            raw_secret_mapped,
+        ):
+            self.assertNotIn(sensitive, serialized)
+
+        # Safe deterministic redacted identities are retained across diagnostics and pairing outputs
+        safe_unmapped = sanitize_location_key(raw_coord_unmapped)
+        safe_suffix = sanitize_location_key(raw_coord_case_suffix)
+        safe_secret = sanitize_location_key(raw_secret_mapped)
+        self.assertTrue(safe_unmapped.startswith("redacted_location:"))
+        self.assertTrue(safe_suffix.startswith("case:BT-PRIV:redacted_"))
+        self.assertTrue(safe_secret.startswith("redacted_location:"))
+        self.assertIn(f"unmapped_or_unsupported_location_key:{safe_unmapped}", report["excluded_forecasts"])
+        self.assertIn(safe_suffix, report["models"]["ecmwf_ifs025"]["by_location"])
+        self.assertIn(safe_secret, report["pairing_policy"]["location_station_map"])
+        self.assertEqual(
+            report["models"]["custom_nwp"]["by_station"]["C0E610"]["forecast_location_key"],
+            safe_secret,
+        )
+        # Non-sensitive canonical keys remain readable verbatim
+        self.assertEqual(sanitize_location_key("township:10005080:大湖鄉"), "township:10005080:大湖鄉")
+        self.assertEqual(sanitize_location_key("case:DDS-ASTRO-BT-0001:elev_750m"), "case:DDS-ASTRO-BT-0001:elev_750m")
+        self.assertEqual(sanitize_location_key("station:C0E610"), "station:C0E610")
+
+    def test_fallback_reference_stations_are_labeled_isolated_and_never_silently_promoted(self) -> None:
+        slots = generate_expected_hourly_slots("2026-12-14T20:00:00+08:00", "2026-12-14T20:00:00+08:00")
+        target = {
+            "case_id": "DDS-ASTRO-BT-0001",
+            "latitude": 24.381,
+            "longitude": 120.901,
+            "elevation_m": 750.0,
+        }
+        # Only valley station K2E710 (-464m) is available; precision elevation threshold (300m) excludes it
+        observations = [
+            {
+                "case_id": "DDS-ASTRO-BT-0001",
+                "station_id": "K2E710",
+                "station_name": "苗改生物防治研究中心",
+                "town": "大湖鄉",
+                "station_lat": 24.42286,
+                "station_lon": 120.87183,
+                "station_alt_m": 286.0,
+                "obs_time": "2026-12-14T20:00:00+08:00",
+                "data_status": "OBSERVED",
+                "variables": {"temperature_c": 18.0},
+            }
+        ]
+        station_meta = {"K2E710": {"selection_role": "nearest_geographic_station"}}
+        forecasts = [
+            {
+                "case_id": "DDS-ASTRO-BT-0001",
+                "source": "open_meteo",
+                "model": "ecmwf_ifs025",
+                "location_key": "case:DDS-ASTRO-BT-0001:elev_750m",
+                "valid_time": "2026-12-14T20:00:00+08:00",
+                "acquired_at": "2026-12-14T04:00:00+00:00",
+                "variables": {"temperature_c": 14.0},
+            }
+        ]
+        policy = PointPairingPolicy(
+            max_distance_km=15.0,
+            max_abs_elevation_diff_m=300.0,
+            allowed_station_roles=("primary_elevation_match", "nearest_geographic_station", "flanking_reference"),
+        )
+
+        # Without explicit fallback_references -> never silently enabled
+        no_fb = run_backtest_report(
+            case_id="DDS-ASTRO-BT-0001",
+            window_start="2026-12-14T20:00:00+08:00",
+            window_end="2026-12-14T20:00:00+08:00",
+            expected_hours=slots,
+            observations=observations,
+            forecasts=forecasts,
+            decisions=[],
+            station_metadata=station_meta,
+            target_location=target,
+            point_pairing_policy=policy,
+        )
+        self.assertFalse(no_fb["fallback_reference_summary"]["enabled"])
+        self.assertEqual(no_fb["models"]["ecmwf_ifs025"]["fallback_reference_by_station"], {})
+        self.assertEqual(no_fb["models"]["ecmwf_ifs025"]["by_station"], {})
+
+        # With explicit opt-in fallback reference -> labeled separately, excluded from precision metrics & PASS & WP-08
+        with_fb = run_backtest_report(
+            case_id="DDS-ASTRO-BT-0001",
+            window_start="2026-12-14T20:00:00+08:00",
+            window_end="2026-12-14T20:00:00+08:00",
+            expected_hours=slots,
+            observations=observations,
+            forecasts=forecasts,
+            decisions=[],
+            station_metadata=station_meta,
+            target_location=target,
+            point_pairing_policy=policy,
+            fallback_references=[
+                FallbackStationReference(
+                    location_key="case:DDS-ASTRO-BT-0001:elev_750m",
+                    station_id="K2E710",
+                    reference_type="nearest_station_reference",
+                    reason="primary_elevation_station_missing_archive",
+                )
+            ],
+        )
+        self.assertEqual(with_fb["status"], "PARTIAL")  # Must NOT promote to PASS
+        self.assertEqual(with_fb["total_paired_variable_samples"], 0)  # Precision samples remain 0
+        self.assertEqual(with_fb["models"]["ecmwf_ifs025"]["by_station"], {})
+        self.assertIn("K2E710", with_fb["models"]["ecmwf_ifs025"]["excluded_stations"])
+
+        fb_entry = with_fb["models"]["ecmwf_ifs025"]["fallback_reference_by_station"]["K2E710"]
+        self.assertEqual(fb_entry["reference_type"], "nearest_station_reference")
+        self.assertTrue(fb_entry["is_fallback_reference"])
+        self.assertFalse(fb_entry["included_in_precision_metrics"])
+        self.assertFalse(fb_entry["eligible_for_wp08_calibration"])
+        self.assertEqual(fb_entry["paired_hours"], 1)
+        self.assertEqual(fb_entry["variables"]["temperature_c"]["mae"], 4.0)
+
+        fb_summary = with_fb["fallback_reference_summary"]
+        self.assertTrue(fb_summary["enabled"])
+        self.assertEqual(fb_summary["fallback_station_count"], 1)
+        self.assertEqual(fb_summary["fallback_paired_variable_samples"], 1)
+        self.assertEqual(fb_summary["reference_types_used"], ["nearest_station_reference"])
+        self.assertFalse(fb_summary["included_in_precision_metrics"])
+        self.assertFalse(fb_summary["eligible_for_wp08_calibration"])
+
+        # Unsupported fallback reference_type is rejected fail-closed
+        with self.assertRaises(ValueError):
+            FallbackStationReference(
+                location_key="case:DDS-ASTRO-BT-0001:elev_750m",
+                station_id="K2E710",
+                reference_type="unlabeled_proxy",
+            )
 
     def test_backtest_returns_na_on_missing_evidence(self) -> None:
         slots = generate_expected_hourly_slots("2026-12-14T20:00:00+08:00", "2026-12-15T05:00:00+08:00")

@@ -31,13 +31,14 @@ Scope: `adapters/weather-collector/**` only. No modifications to DDS Runtime, LI
 
 `backtest.py:run_backtest_report()` enforces fail-closed spatial/station pairing by `(case_id, valid_time, canonical_location_key, variable)`:
 
-1. **CWA township forecasts** (`cwa_F-D0047-*`): derive and preserve canonical identity `township:<geocode>:<town_name>` and pair **only** with validated `OBSERVED` station rows whose `town == town_name`. Unrelated townships and observations with missing/conflicting `town` are excluded.
+1. **CWA township forecasts** (`cwa_F-D0047-*`): derive and preserve canonical identity `township:<geocode>:<town_name>` and enforce `town == town_name` **per observation row/hour** (never resolving a single station-level town across hours). Unrelated townships and observation rows with missing or conflicting `town` are excluded.
 2. **Point forecasts** (`case:<case_id>:...`, e.g., Open-Meteo target POI forecasts): require either:
    - an explicit `location_station_map` entry (`{location_key: [station_ids...]}`), **or**
    - an explicit `PointPairingPolicy(max_distance_km, max_abs_elevation_diff_m, allowed_station_roles)` evaluated against target coordinates/elevation and station metadata.
    `run_backtest_report()` never invents thresholds silently; when neither is passed, point forecasts fail closed with `0` paired stations.
 3. **Direct station forecasts** (`station:<station_id>`): pair strictly with observations matching `station_id`.
-4. **Fail-closed identifiers**: missing or mismatched `case_id`, missing/malformed `location_key`, missing `station_id`, missing station coordinates/elevation/role in threshold mode, or ambiguous multi-location matches for the same `(model, station_id)` are excluded and reported under `excluded_forecasts`, `excluded_observations`, and `models[*].excluded_stations`.
+4. **Fail-closed identifiers & diagnostic sanitization**: missing or mismatched `case_id`, missing/malformed `location_key`, missing `station_id`, missing station coordinates/elevation/role in threshold mode, or ambiguous multi-location matches for the same `(model, station_id)` are excluded and reported under `excluded_forecasts`, `excluded_observations`, and `models[*].excluded_stations`. Any coordinate-bearing, secret-bearing, or arbitrary unstructured `location_key` is redacted via `sanitize_location_key()` to a deterministic non-sensitive SHA-256 identity (`redacted_location:<hash>` or `case:<case_id>:redacted_<hash>`) across all diagnostics.
+5. **Fallback reference station labeling (strictly opt-in)**: if future analysis passes explicit `FallbackStationReference(location_key, station_id, reference_type)` entries (allowed labels: `nearest_station_reference`, `township_station_reference`, `synoptic_archive_reference`), they are reported solely under `fallback_reference_by_station` and `fallback_reference_summary` with `is_fallback_reference: true`, `included_in_precision_metrics: false`, and `eligible_for_wp08_calibration: false`. Fallback references are never silently enabled, never merged into `by_station` / `total_paired_variable_samples`, never promote report `status` to `PASS`, and never enter WP-08 calibration.
 
 ### Runtime Configuration (`config.py` / `app.py` / `cli.py`)
 

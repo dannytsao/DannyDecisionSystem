@@ -5,7 +5,8 @@ Hard rules:
   (case_id, valid_time, canonical forecast location/station rule, variable).
 - Hybrid location/station pairing rule:
   1. CWA township forecasts: derive and preserve canonical identity `township:<geocode>:<town_name>`
-     and pair ONLY with observations whose `town` matches `town_name` (never across unrelated townships).
+     and enforce `town == town_name` PER OBSERVATION ROW/HOUR (excluding mismatched or missing-town
+     rows; never resolving a single station-level town or pairing across unrelated townships).
   2. Point forecasts (`case:<case_id>:...`): require either an explicit `location_station_map` entry
      OR an explicit, configurable `PointPairingPolicy` (max distance, max |elevation_diff|, allowed
      station roles) evaluated against target coordinates/elevation and station metadata. Never invent
@@ -13,6 +14,12 @@ Hard rules:
   3. Direct station forecasts (`station:<station_id>`): pair ONLY with matching `station_id`.
   4. Unmapped, malformed, missing, or mismatched identifiers (`case_id`, `location_key`, `station_id`,
      `town`, coordinates/elevation, or `selection_role`) MUST fail closed.
+  5. Diagnostic privacy: redact/sanitize coordinate-bearing, secret-bearing, or arbitrary unstructured
+     `location_key` values across all report diagnostics while retaining deterministic safe identities.
+  6. Fallback reference labeling: optional fallback reference stations (`nearest_station_reference`,
+     `township_station_reference`, `synoptic_archive_reference`) are strictly opt-in, explicitly labeled,
+     kept separate from validated precision-station metrics and WP-08 calibration, and never silently
+     enabled or promoted to PASS.
 - Never substitute forecasts or reanalysis for missing observations.
 - Return "N/A" whenever paired sample count is 0; always disclose sample sizes, denominators,
   coverage percentages, and spatial/elevation mismatch between station and forecast point.
@@ -21,11 +28,13 @@ Hard rules:
 
 from __future__ import annotations
 
+import hashlib
 import math
+import re
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple, Union
 
-from reliability import parse_iso_timestamp, utc_now_iso
+from reliability import parse_iso_timestamp, redact_secrets, utc_now_iso
 from stations import haversine_km
 
 
@@ -45,6 +54,27 @@ DEFAULT_POINT_PAIRING_ALLOWED_ROLES: Tuple[str, ...] = (
     "nearest_geographic_station",
     "flanking_reference",
 )
+
+ALLOWED_FALLBACK_REFERENCE_TYPES: Tuple[str, ...] = (
+    "nearest_station_reference",
+    "township_station_reference",
+    "synoptic_archive_reference",
+)
+
+_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_SAFE_STATION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{2,32}$")
+_SAFE_GEOCODE_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+_SAFE_CASE_ELEV_SUFFIX_RE = re.compile(r"^elev_-?\d{1,5}m$")
+_SAFE_TOWN_RE = re.compile(r"^[\u4e00-\u9fffA-Za-z_-]{1,24}$")
+
+_DECIMAL_COORD_RE = re.compile(r"(?<![A-Za-z0-9_])-?\d{1,3}\.\d{2,}")
+_COORD_PAIR_RE = re.compile(r"-?\d{1,3}\.\d+\s*[,;/_\s]\s*-?\d{1,3}\.\d+")
+_DMS_SYMBOL_RE = re.compile(r"[°′″]")
+_SENSITIVE_KEYWORD_RE = re.compile(
+    r"(?:^|[^a-z])(lat|lon|lng|latitude|longitude|coord|coords|gps|wgs84|address|addr|street|road|lane|poi|secret|token|apikey|api_key|password|auth)(?:$|[^a-z])",
+    re.I,
+)
+_SENSITIVE_CJK_RE = re.compile(r"[號巷弄樓鄰]|地址|座標|經度|緯度")
 
 
 @dataclass(frozen=True)
@@ -73,6 +103,34 @@ class PointPairingPolicy:
         }
 
 
+@dataclass(frozen=True)
+class FallbackStationReference:
+    """Explicit, opt-in fallback reference station mapping kept strictly separate from precision metrics."""
+
+    location_key: str
+    station_id: str
+    reference_type: str
+    reason: str = "explicit_fallback_reference"
+
+    def __post_init__(self) -> None:
+        lk = _clean_str(self.location_key)
+        sid = _clean_str(self.station_id)
+        rtype = _clean_str(self.reference_type)
+        reason = _clean_str(self.reason) or "explicit_fallback_reference"
+        if not lk:
+            raise ValueError("FallbackStationReference.location_key must be non-empty")
+        if not sid:
+            raise ValueError("FallbackStationReference.station_id must be non-empty")
+        if rtype not in ALLOWED_FALLBACK_REFERENCE_TYPES:
+            raise ValueError(
+                f"Unsupported fallback reference_type '{rtype}'; allowed: {ALLOWED_FALLBACK_REFERENCE_TYPES}"
+            )
+        object.__setattr__(self, "location_key", lk)
+        object.__setattr__(self, "station_id", sid)
+        object.__setattr__(self, "reference_type", rtype)
+        object.__setattr__(self, "reason", reason)
+
+
 def _clean_str(val: Any) -> Optional[str]:
     if val is None:
         return None
@@ -88,6 +146,86 @@ def _to_finite_float(val: Any) -> Optional[float]:
     except (TypeError, ValueError):
         return None
     return num if math.isfinite(num) else None
+
+
+def _contains_sensitive_or_coords(text: str) -> bool:
+    if not text:
+        return False
+    if redact_secrets(text) != text:
+        return True
+    if _DECIMAL_COORD_RE.search(text) or _COORD_PAIR_RE.search(text) or _DMS_SYMBOL_RE.search(text):
+        return True
+    if _SENSITIVE_KEYWORD_RE.search(text) or _SENSITIVE_CJK_RE.search(text):
+        return True
+    return False
+
+
+def _short_fingerprint(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+def _sanitize_token(text: str, *, allow_cjk_town: bool = False) -> str:
+    """Return a safe diagnostic token, redacting coordinate/secret/arbitrary values."""
+    cleaned = _clean_str(text) or ""
+    if not cleaned:
+        return "redacted_empty"
+    if _contains_sensitive_or_coords(cleaned):
+        return f"redacted:{_short_fingerprint(cleaned)}"
+    if allow_cjk_town and _SAFE_TOWN_RE.match(cleaned):
+        return cleaned
+    if _SAFE_ID_RE.match(cleaned):
+        return cleaned
+    return f"redacted:{_short_fingerprint(cleaned)}"
+
+
+def sanitize_location_key(raw_key: str) -> str:
+    """Redact/sanitize coordinate-bearing or sensitive arbitrary location_key values.
+
+    Preserves only strictly allowlisted, non-sensitive structured keys:
+    - `station:<station_id>`
+    - `township:<geocode>:<town_name>`
+    - `case:<case_id>:elev_<N>m`
+    Everything else is replaced with a deterministic, non-sensitive SHA-256 fingerprint identity.
+    """
+    cleaned = _clean_str(raw_key)
+    if not cleaned:
+        return "redacted_location:empty"
+
+    if cleaned.startswith("station:"):
+        parts = cleaned.split(":", 1)
+        sid = _clean_str(parts[1]) if len(parts) == 2 else None
+        if sid and _SAFE_STATION_ID_RE.match(sid) and not _contains_sensitive_or_coords(sid):
+            return f"station:{sid}"
+        return f"redacted_location:{_short_fingerprint(cleaned)}"
+
+    if cleaned.startswith("township:"):
+        parts = cleaned.split(":")
+        if len(parts) == 3:
+            geocode = _clean_str(parts[1])
+            town_name = _clean_str(parts[2])
+            if (
+                geocode
+                and town_name
+                and _SAFE_GEOCODE_RE.match(geocode)
+                and _SAFE_TOWN_RE.match(town_name)
+                and not _contains_sensitive_or_coords(geocode)
+                and not _contains_sensitive_or_coords(town_name)
+            ):
+                return f"township:{geocode}:{town_name}"
+        return f"redacted_location:{_short_fingerprint(cleaned)}"
+
+    if cleaned.startswith("case:"):
+        parts = cleaned.split(":")
+        if len(parts) >= 3:
+            loc_case = _clean_str(parts[1])
+            suffix = ":".join(p.strip() for p in parts[2:])
+            if loc_case and _SAFE_ID_RE.match(loc_case) and not _contains_sensitive_or_coords(loc_case):
+                if suffix and _SAFE_CASE_ELEV_SUFFIX_RE.match(suffix) and not _contains_sensitive_or_coords(suffix):
+                    return f"case:{loc_case}:{suffix}"
+                return f"case:{loc_case}:redacted_{_short_fingerprint(cleaned)}"
+        return f"redacted_location:{_short_fingerprint(cleaned)}"
+
+    return f"redacted_location:{_short_fingerprint(cleaned)}"
 
 
 def _extract_target_coords(
@@ -109,7 +247,7 @@ def _extract_target_coords(
         elev = _to_finite_float(getattr(target_location, "elevation_m", None))
 
     if t_case is not None and t_case != expected_case_id:
-        return None, f"target_location_case_mismatch:{t_case}!={expected_case_id}"
+        return None, f"target_location_case_mismatch:{_sanitize_token(t_case)}!={_sanitize_token(expected_case_id)}"
     if lat is None or lon is None or elev is None:
         return None, "target_location_missing_coords_or_elevation"
     return {"latitude": lat, "longitude": lon, "elevation_m": elev}, None
@@ -123,11 +261,8 @@ def derive_forecast_location_identity(
 ) -> Tuple[Optional[Dict[str, str]], Optional[str]]:
     """Derive and validate the canonical forecast location identity; fail closed on missing/malformed keys.
 
-    Supported canonical identities:
-    - CWA township forecast: `township:<geocode>:<town_name>`
-    - Point forecast: `case:<case_id>:<suffix>`
-    - Direct station forecast: `station:<station_id>`
-    - Custom explicit key: only if listed in `explicit_map_keys`
+    Returns both `location_key` (for exact internal lookup) and `safe_location_key` (sanitized for
+    all report outputs and diagnostics).
     """
     raw_key = _clean_str(row.get("location_key"))
     prov = row.get("provenance") if isinstance(row.get("provenance"), Mapping) else {}
@@ -151,9 +286,15 @@ def derive_forecast_location_identity(
             if not geocode or not town_name:
                 return None, "incomplete_township_location_key"
             if prov_geocode is not None and prov_geocode != geocode:
-                return None, f"inconsistent_township_geocode:{geocode}!={prov_geocode}"
+                return (
+                    None,
+                    f"inconsistent_township_geocode:{_sanitize_token(geocode)}!={_sanitize_token(prov_geocode)}",
+                )
             if prov_town is not None and prov_town != town_name:
-                return None, f"inconsistent_township_name:{town_name}!={prov_town}"
+                return (
+                    None,
+                    f"inconsistent_township_name:{_sanitize_token(town_name, allow_cjk_town=True)}!={_sanitize_token(prov_town, allow_cjk_town=True)}",
+                )
         else:
             if not prov_geocode or not prov_town:
                 return None, "missing_township_location_identifier"
@@ -163,6 +304,7 @@ def derive_forecast_location_identity(
         return {
             "location_type": "township",
             "location_key": canonical_key,
+            "safe_location_key": sanitize_location_key(canonical_key),
             "geocode": geocode,
             "town_name": town_name,
         }, None
@@ -175,9 +317,11 @@ def derive_forecast_location_identity(
         sid = _clean_str(parts[1]) if len(parts) == 2 else None
         if not sid or ":" in sid:
             return None, "malformed_station_location_key"
+        canonical_key = f"station:{sid}"
         return {
             "location_type": "station",
-            "location_key": f"station:{sid}",
+            "location_key": canonical_key,
+            "safe_location_key": sanitize_location_key(canonical_key),
             "station_id": sid,
         }, None
 
@@ -190,10 +334,15 @@ def derive_forecast_location_identity(
         if not loc_case or not suffix:
             return None, "incomplete_case_location_key"
         if loc_case != expected_case_id:
-            return None, f"forecast_location_case_mismatch:{loc_case}!={expected_case_id}"
+            return (
+                None,
+                f"forecast_location_case_mismatch:{_sanitize_token(loc_case)}!={_sanitize_token(expected_case_id)}",
+            )
+        canonical_key = f"case:{loc_case}:{suffix}"
         return {
             "location_type": "point_case",
-            "location_key": f"case:{loc_case}:{suffix}",
+            "location_key": canonical_key,
+            "safe_location_key": sanitize_location_key(canonical_key),
             "case_id": loc_case,
         }, None
 
@@ -202,9 +351,37 @@ def derive_forecast_location_identity(
         return {
             "location_type": "mapped_custom",
             "location_key": raw_key,
+            "safe_location_key": sanitize_location_key(raw_key),
         }, None
 
-    return None, f"unmapped_or_unsupported_location_key:{raw_key}"
+    return None, f"unmapped_or_unsupported_location_key:{sanitize_location_key(raw_key)}"
+
+
+def _filter_township_observation_rows(
+    obs_hours: Mapping[str, Mapping[str, Any]],
+    *,
+    target_town: str,
+    meta_town: Optional[str],
+) -> Tuple[Dict[str, Mapping[str, Any]], Dict[str, str]]:
+    """Enforce CWA township town matching strictly per observation row/hour (fail-closed)."""
+    matched_rows: Dict[str, Mapping[str, Any]] = {}
+    excluded_rows: Dict[str, str] = {}
+    safe_target_town = _sanitize_token(target_town, allow_cjk_town=True)
+    for hr in sorted(obs_hours.keys()):
+        o_row = obs_hours[hr]
+        row_town = _clean_str(o_row.get("town"))
+        if row_town is None:
+            excluded_rows[hr] = "missing_row_town"
+            continue
+        if meta_town is not None and row_town != meta_town:
+            excluded_rows[hr] = "conflicting_row_town"
+            continue
+        if row_town != target_town:
+            safe_row_town = _sanitize_token(row_town, allow_cjk_town=True)
+            excluded_rows[hr] = f"row_township_mismatch:{safe_row_town}!={safe_target_town}"
+            continue
+        matched_rows[hr] = o_row
+    return matched_rows, excluded_rows
 
 
 def _resolve_station_spatial_context(
@@ -213,9 +390,8 @@ def _resolve_station_spatial_context(
     station_meta: Mapping[str, Any],
     target_coords: Optional[Mapping[str, float]],
 ) -> Dict[str, Any]:
-    """Resolve station town, role, distance_km, and elevation_diff_m without inventing values."""
-    # Prefer latest observation row with metadata, falling back to station_metadata
-    obs_town: Optional[str] = None
+    """Resolve station metadata, role, distance_km, and elevation_diff_m without inventing values."""
+    obs_towns: set[str] = set()
     obs_role: Optional[str] = None
     obs_lat: Optional[float] = None
     obs_lon: Optional[float] = None
@@ -225,8 +401,9 @@ def _resolve_station_spatial_context(
         o_row = obs_hours[hr]
         if obs_name is None:
             obs_name = _clean_str(o_row.get("station_name"))
-        if obs_town is None:
-            obs_town = _clean_str(o_row.get("town"))
+        rt = _clean_str(o_row.get("town"))
+        if rt is not None:
+            obs_towns.add(rt)
         if obs_role is None:
             obs_role = _clean_str(o_row.get("selection_role"))
         if obs_lat is None:
@@ -237,8 +414,8 @@ def _resolve_station_spatial_context(
             obs_alt = _to_finite_float(o_row.get("station_alt_m"))
 
     meta_town = _clean_str(station_meta.get("town"))
-    town_conflict = obs_town is not None and meta_town is not None and obs_town != meta_town
-    resolved_town = None if town_conflict else (obs_town or meta_town)
+    unique_obs_town = next(iter(obs_towns)) if len(obs_towns) == 1 else None
+    display_town = unique_obs_town if unique_obs_town is not None else (meta_town if not obs_towns else None)
 
     meta_role = _clean_str(station_meta.get("selection_role"))
     role_conflict = obs_role is not None and meta_role is not None and obs_role != meta_role
@@ -265,8 +442,8 @@ def _resolve_station_spatial_context(
 
     return {
         "station_name": _clean_str(station_meta.get("station_name")) or obs_name,
-        "town": resolved_town,
-        "town_conflict": town_conflict,
+        "town": display_town,
+        "meta_town": meta_town,
         "selection_role": resolved_role,
         "role_conflict": role_conflict,
         "distance_km": distance_km,
@@ -277,79 +454,88 @@ def _resolve_station_spatial_context(
 def _evaluate_station_pairing(
     loc_identity: Mapping[str, str],
     sid: str,
+    obs_hours: Mapping[str, Mapping[str, Any]],
     station_ctx: Mapping[str, Any],
     *,
     location_station_map: Mapping[str, Tuple[str, ...]],
     point_pairing_policy: Optional[PointPairingPolicy],
     target_coords_error: Optional[str],
-) -> Tuple[bool, str]:
-    """Decide whether station `sid` is allowed to pair with `loc_identity` (fail-closed)."""
+) -> Tuple[bool, str, Dict[str, Mapping[str, Any]], Dict[str, str]]:
+    """Decide whether station `sid` (and which observation rows) may pair with `loc_identity`.
+
+    Returns `(allowed, rule_or_exclusion_reason, eligible_obs_hours, excluded_row_hours)`.
+    """
     loc_type = loc_identity["location_type"]
     loc_key = loc_identity["location_key"]
+    safe_loc_key = loc_identity["safe_location_key"]
 
     if loc_type == "township":
-        if station_ctx["town_conflict"]:
-            return False, "conflicting_station_town"
-        st_town = station_ctx["town"]
-        if not st_town:
-            return False, "missing_observation_town"
         target_town = loc_identity["town_name"]
-        if st_town != target_town:
-            return False, f"township_mismatch:{st_town}!={target_town}"
-        return True, f"township_exact_match:{loc_key}"
+        matched_rows, excluded_rows = _filter_township_observation_rows(
+            obs_hours,
+            target_town=target_town,
+            meta_town=station_ctx["meta_town"],
+        )
+        if not matched_rows:
+            unique_reasons = sorted(set(excluded_rows.values()))
+            summary_reason = "; ".join(unique_reasons) if unique_reasons else "missing_row_town"
+            return False, summary_reason, {}, excluded_rows
+        return True, f"township_exact_match:{safe_loc_key}", matched_rows, excluded_rows
 
     if loc_type == "station":
         expected_sid = loc_identity["station_id"]
         if sid != expected_sid:
-            return False, f"station_id_mismatch:{sid}!={expected_sid}"
-        return True, f"station_exact_match:{expected_sid}"
+            return False, f"station_id_mismatch:{sid}!={expected_sid}", {}, {}
+        return True, f"station_exact_match:{expected_sid}", dict(obs_hours), {}
 
     if loc_type == "mapped_custom":
         allowed = location_station_map.get(loc_key)
         if not allowed:
-            return False, "unmapped_location_key"
+            return False, "unmapped_location_key", {}, {}
         if sid not in allowed:
-            return False, f"station_not_in_location_map:{loc_key}"
-        return True, f"explicit_location_station_map:{loc_key}"
+            return False, f"station_not_in_location_map:{safe_loc_key}", {}, {}
+        return True, f"explicit_location_station_map:{safe_loc_key}", dict(obs_hours), {}
 
     if loc_type == "point_case":
         # 1. Explicit station/location mapping takes precedence when configured for this location_key.
         if loc_key in location_station_map:
             allowed = location_station_map[loc_key]
             if not allowed:
-                return False, f"empty_location_station_map:{loc_key}"
+                return False, f"empty_location_station_map:{safe_loc_key}", {}, {}
             if sid not in allowed:
-                return False, f"station_not_in_location_map:{loc_key}"
-            return True, f"explicit_location_station_map:{loc_key}"
+                return False, f"station_not_in_location_map:{safe_loc_key}", {}, {}
+            return True, f"explicit_location_station_map:{safe_loc_key}", dict(obs_hours), {}
 
         # 2. Otherwise require an explicit, configurable PointPairingPolicy (no silent invented thresholds).
         if point_pairing_policy is None:
-            return False, "unmapped_point_forecast_no_explicit_policy"
+            return False, "unmapped_point_forecast_no_explicit_policy", {}, {}
         if target_coords_error is not None:
-            return False, target_coords_error
+            return False, target_coords_error, {}, {}
         if station_ctx["role_conflict"]:
-            return False, "conflicting_station_role"
+            return False, "conflicting_station_role", {}, {}
         role = station_ctx["selection_role"]
         if not role:
-            return False, "missing_station_role"
+            return False, "missing_station_role", {}, {}
         if role not in point_pairing_policy.allowed_station_roles:
-            return False, f"disallowed_station_role:{role}"
+            return False, f"disallowed_station_role:{role}", {}, {}
         dist_km = station_ctx["distance_km"]
         if dist_km is None:
-            return False, "missing_station_distance"
+            return False, "missing_station_distance", {}, {}
         if dist_km > point_pairing_policy.max_distance_km:
-            return False, f"distance_exceeds_threshold:{dist_km}>{point_pairing_policy.max_distance_km}"
+            return False, f"distance_exceeds_threshold:{dist_km}>{point_pairing_policy.max_distance_km}", {}, {}
         elev_diff_m = station_ctx["elevation_diff_m"]
         if elev_diff_m is None:
-            return False, "missing_station_elevation_diff"
+            return False, "missing_station_elevation_diff", {}, {}
         if abs(elev_diff_m) > point_pairing_policy.max_abs_elevation_diff_m:
             return (
                 False,
                 f"elevation_diff_exceeds_threshold:{abs(elev_diff_m)}>{point_pairing_policy.max_abs_elevation_diff_m}",
+                {},
+                {},
             )
-        return True, f"point_spatial_role_threshold:{role}"
+        return True, f"point_spatial_role_threshold:{role}", dict(obs_hours), {}
 
-    return False, f"unsupported_location_type:{loc_type}"
+    return False, f"unsupported_location_type:{loc_type}", {}, {}
 
 
 def _canonical_hour_utc(ts_iso: str) -> Optional[str]:
@@ -466,6 +652,53 @@ def evaluate_decision_outcomes(
     }
 
 
+def _normalize_fallback_references(
+    fallback_references: Optional[Iterable[Union[FallbackStationReference, Mapping[str, Any]]]],
+) -> List[FallbackStationReference]:
+    out: List[FallbackStationReference] = []
+    for item in fallback_references or ():
+        if isinstance(item, FallbackStationReference):
+            out.append(item)
+        elif isinstance(item, Mapping):
+            out.append(
+                FallbackStationReference(
+                    location_key=str(item.get("location_key") or ""),
+                    station_id=str(item.get("station_id") or ""),
+                    reference_type=str(item.get("reference_type") or ""),
+                    reason=str(item.get("reason") or "explicit_fallback_reference"),
+                )
+            )
+        else:
+            raise TypeError("fallback_references items must be FallbackStationReference or Mapping")
+    return out
+
+
+def _compute_station_pair_metrics(
+    *,
+    obs_hours: Mapping[str, Mapping[str, Any]],
+    selected_fcst: Mapping[str, Mapping[str, Any]],
+    expected_set: set[str],
+) -> Tuple[int, Dict[str, Dict[str, Any]], int]:
+    var_pairs: Dict[str, List[Tuple[float, float]]] = {v: [] for v in PAIRABLE_NUMERIC_VARS}
+    paired_hours = 0
+    for hr in sorted(expected_set):
+        o_row = obs_hours.get(hr)
+        f_row = selected_fcst.get(hr)
+        if o_row is None or f_row is None:
+            continue
+        paired_hours += 1
+        o_vars = o_row.get("variables") or {}
+        f_vars = f_row.get("variables") or {}
+        for v in PAIRABLE_NUMERIC_VARS:
+            ov = o_vars.get(v)
+            fv = f_vars.get(v)
+            if ov is not None and fv is not None:
+                var_pairs[v].append((float(ov), float(fv)))
+    var_metrics = {v: compute_variable_metrics(pairs) for v, pairs in var_pairs.items()}
+    paired_var_samples = sum(m["n_paired"] for m in var_metrics.values())
+    return paired_hours, var_metrics, paired_var_samples
+
+
 def run_backtest_report(
     *,
     case_id: str,
@@ -481,6 +714,7 @@ def run_backtest_report(
     location_station_map: Optional[Mapping[str, Iterable[str]]] = None,
     target_location: Optional[Any] = None,
     point_pairing_policy: Optional[PointPairingPolicy] = None,
+    fallback_references: Optional[Iterable[Union[FallbackStationReference, Mapping[str, Any]]]] = None,
 ) -> Dict[str, Any]:
     """Build a reproducible backtest report with strict hybrid location/station pairing."""
     expected_utc = [_canonical_hour_utc(h) for h in expected_hours]
@@ -488,13 +722,21 @@ def run_backtest_report(
     n_expected_hours = len(expected_set)
 
     norm_loc_map: Dict[str, Tuple[str, ...]] = {}
+    safe_loc_map_public: Dict[str, List[str]] = {}
     for k, sids in (location_station_map or {}).items():
         ck = _clean_str(k)
         if not ck:
             continue
-        norm_loc_map[ck] = tuple(
+        cleaned_sids = tuple(
             s for s in (_clean_str(x) for x in (sids or ())) if s is not None
         )
+        norm_loc_map[ck] = cleaned_sids
+        safe_loc_map_public[sanitize_location_key(ck)] = list(cleaned_sids)
+
+    norm_fallback_refs = _normalize_fallback_references(fallback_references)
+    fallback_by_loc_station: Dict[str, Dict[str, FallbackStationReference]] = {}
+    for ref in norm_fallback_refs:
+        fallback_by_loc_station.setdefault(ref.location_key, {})[ref.station_id] = ref
 
     target_coords, target_coords_error = _extract_target_coords(target_location, case_id)
 
@@ -565,12 +807,17 @@ def run_backtest_report(
     # Evaluate pre-event forecast selection and strict location/station pairing
     model_summaries: Dict[str, Any] = {}
     total_paired_samples = 0
-    matched_station_ids_global: set[str] = set()
+    matched_station_hours_global: set[Tuple[str, str]] = set()
+    total_fallback_paired_samples = 0
+    fallback_station_ids_global: set[str] = set()
+    fallback_reference_types_used: set[str] = set()
 
     for model, loc_map in sorted(fcst_by_model_loc_hour.items()):
         selected_by_loc: Dict[str, Dict[str, Dict[str, Any]]] = {}
         rejected_post_event_by_loc: Dict[str, int] = {}
-        loc_matches_for_station: Dict[str, List[Tuple[str, str]]] = {}
+        loc_matches_for_station: Dict[
+            str, List[Tuple[str, str, Dict[str, Mapping[str, Any]], Dict[str, str]]]
+        ] = {}
         loc_exclusions: Dict[str, Dict[str, str]] = {}
 
         for loc_key, hour_map in sorted(loc_map.items()):
@@ -590,16 +837,19 @@ def run_backtest_report(
             loc_identity = loc_identities[loc_key]
             loc_exclusions[loc_key] = {}
             for sid in sorted(obs_by_station.keys()):
-                allowed, reason = _evaluate_station_pairing(
+                allowed, reason, eligible_obs_hours, excluded_row_hours = _evaluate_station_pairing(
                     loc_identity,
                     sid,
+                    obs_by_station[sid],
                     station_contexts[sid],
                     location_station_map=norm_loc_map,
                     point_pairing_policy=point_pairing_policy,
                     target_coords_error=target_coords_error,
                 )
                 if allowed:
-                    loc_matches_for_station.setdefault(sid, []).append((loc_key, reason))
+                    loc_matches_for_station.setdefault(sid, []).append(
+                        (loc_key, reason, eligible_obs_hours, excluded_row_hours)
+                    )
                 else:
                     loc_exclusions[loc_key][sid] = reason
 
@@ -608,69 +858,127 @@ def run_backtest_report(
             sid for sid, matches in loc_matches_for_station.items() if len(matches) > 1
         }
         for sid in ambiguous_sids:
-            matched_keys = ",".join(k for k, _ in loc_matches_for_station[sid])
-            for loc_key, _ in loc_matches_for_station[sid]:
-                loc_exclusions[loc_key][sid] = f"ambiguous_multiple_forecast_locations:{matched_keys}"
+            safe_matched_keys = ",".join(
+                loc_identities[k]["safe_location_key"] for k, _, _, _ in loc_matches_for_station[sid]
+            )
+            for loc_key, _, _, _ in loc_matches_for_station[sid]:
+                loc_exclusions[loc_key][sid] = f"ambiguous_multiple_forecast_locations:{safe_matched_keys}"
 
         by_location: Dict[str, Any] = {}
         flat_station_results: Dict[str, Any] = {}
+        flat_fallback_results: Dict[str, Any] = {}
         model_excluded_stations: Dict[str, str] = {}
 
         for loc_key in sorted(loc_map.keys()):
             selected_fcst = selected_by_loc[loc_key]
             loc_identity = loc_identities[loc_key]
+            safe_loc_key = loc_identity["safe_location_key"]
             loc_station_results: Dict[str, Any] = {}
+            loc_fallback_results: Dict[str, Any] = {}
 
             for sid in sorted(obs_by_station.keys()):
                 matches = loc_matches_for_station.get(sid) or []
                 if len(matches) != 1 or matches[0][0] != loc_key:
                     continue
-                match_rule = matches[0][1]
-                obs_hours = obs_by_station[sid]
-                var_pairs: Dict[str, List[Tuple[float, float]]] = {v: [] for v in PAIRABLE_NUMERIC_VARS}
-                paired_hours = 0
-                for hr in sorted(expected_set):
-                    o_row = obs_hours.get(hr)
-                    f_row = selected_fcst.get(hr)
-                    if o_row is None or f_row is None:
-                        continue
-                    paired_hours += 1
-                    o_vars = o_row.get("variables") or {}
-                    f_vars = f_row.get("variables") or {}
-                    for v in PAIRABLE_NUMERIC_VARS:
-                        ov = o_vars.get(v)
-                        fv = f_vars.get(v)
-                        if ov is not None and fv is not None:
-                            var_pairs[v].append((float(ov), float(fv)))
-                var_metrics = {v: compute_variable_metrics(pairs) for v, pairs in var_pairs.items()}
-                total_paired_samples += sum(m["n_paired"] for m in var_metrics.values())
-                matched_station_ids_global.add(sid)
+                _, match_rule, eligible_obs_hours, excluded_row_hours = matches[0]
+                paired_hours, var_metrics, paired_var_samples = _compute_station_pair_metrics(
+                    obs_hours=eligible_obs_hours,
+                    selected_fcst=selected_fcst,
+                    expected_set=expected_set,
+                )
+                total_paired_samples += paired_var_samples
+                for hr in eligible_obs_hours.keys():
+                    matched_station_hours_global.add((sid, hr))
                 s_ctx = station_contexts[sid]
+                validated_ref_type = (
+                    "validated_township_match"
+                    if loc_identity["location_type"] == "township"
+                    else (
+                        "validated_station_exact"
+                        if loc_identity["location_type"] == "station"
+                        else "validated_precision_station"
+                    )
+                )
                 station_entry = {
                     "station_name": s_ctx["station_name"],
-                    "town": s_ctx["town"],
+                    "town": loc_identity["town_name"] if loc_identity["location_type"] == "township" else s_ctx["town"],
                     "selection_role": s_ctx["selection_role"],
                     "distance_km": s_ctx["distance_km"],
                     "elevation_diff_m": s_ctx["elevation_diff_m"],
-                    "forecast_location_key": loc_key,
+                    "forecast_location_key": safe_loc_key,
                     "pairing_rule": match_rule,
-                    "observed_hours": len(obs_hours),
+                    "reference_type": validated_ref_type,
+                    "is_fallback_reference": False,
+                    "included_in_precision_metrics": True,
+                    "observed_hours": len(eligible_obs_hours),
                     "paired_hours": paired_hours,
                     "expected_hours": n_expected_hours,
                     "hour_coverage_pct": round(100.0 * paired_hours / n_expected_hours, 1) if n_expected_hours else "N/A",
+                    "excluded_row_hours": excluded_row_hours,
                     "variables": var_metrics,
                 }
                 loc_station_results[sid] = station_entry
                 flat_station_results[sid] = station_entry
 
-            by_location[loc_key] = {
-                "location_key": loc_key,
+            # Optional explicit fallback reference stations: strictly separate from precision metrics & WP-08 calibration
+            configured_fallbacks = fallback_by_loc_station.get(loc_key) or {}
+            for sid, ref in sorted(configured_fallbacks.items()):
+                if sid not in obs_by_station or sid in loc_station_results or sid in flat_station_results:
+                    continue
+                if loc_identity["location_type"] == "township":
+                    # Even for fallback references, never cross township boundaries on CWA township forecasts
+                    fb_obs_hours, fb_excluded_rows = _filter_township_observation_rows(
+                        obs_by_station[sid],
+                        target_town=loc_identity["town_name"],
+                        meta_town=station_contexts[sid]["meta_town"],
+                    )
+                    if not fb_obs_hours:
+                        continue
+                else:
+                    fb_obs_hours = obs_by_station[sid]
+                    fb_excluded_rows = {}
+
+                fb_paired_hours, fb_var_metrics, fb_paired_samples = _compute_station_pair_metrics(
+                    obs_hours=fb_obs_hours,
+                    selected_fcst=selected_fcst,
+                    expected_set=expected_set,
+                )
+                total_fallback_paired_samples += fb_paired_samples
+                fallback_station_ids_global.add(sid)
+                fallback_reference_types_used.add(ref.reference_type)
+                s_ctx = station_contexts[sid]
+                fb_entry = {
+                    "station_name": s_ctx["station_name"],
+                    "town": s_ctx["town"],
+                    "selection_role": s_ctx["selection_role"],
+                    "distance_km": s_ctx["distance_km"],
+                    "elevation_diff_m": s_ctx["elevation_diff_m"],
+                    "forecast_location_key": safe_loc_key,
+                    "reference_type": ref.reference_type,
+                    "fallback_reason": ref.reason,
+                    "is_fallback_reference": True,
+                    "included_in_precision_metrics": False,
+                    "eligible_for_wp08_calibration": False,
+                    "observed_hours": len(fb_obs_hours),
+                    "paired_hours": fb_paired_hours,
+                    "expected_hours": n_expected_hours,
+                    "hour_coverage_pct": round(100.0 * fb_paired_hours / n_expected_hours, 1) if n_expected_hours else "N/A",
+                    "excluded_row_hours": fb_excluded_rows,
+                    "variables": fb_var_metrics,
+                }
+                loc_fallback_results[sid] = fb_entry
+                if sid not in flat_fallback_results:
+                    flat_fallback_results[sid] = fb_entry
+
+            by_location[safe_loc_key] = {
+                "location_key": safe_loc_key,
                 "location_type": loc_identity["location_type"],
                 "pre_event_forecast_hours": len(selected_fcst),
                 "expected_hours": n_expected_hours,
                 "forecast_coverage_pct": round(100.0 * len(selected_fcst) / n_expected_hours, 1) if n_expected_hours else "N/A",
                 "rejected_post_event_hours": rejected_post_event_by_loc[loc_key],
                 "by_station": loc_station_results,
+                "fallback_reference_by_station": loc_fallback_results,
                 "excluded_stations": loc_exclusions[loc_key],
             }
 
@@ -678,11 +986,13 @@ def run_backtest_report(
             if sid in flat_station_results:
                 continue
             if sid in ambiguous_sids:
-                matched_keys = ",".join(k for k, _ in loc_matches_for_station[sid])
-                model_excluded_stations[sid] = f"ambiguous_multiple_forecast_locations:{matched_keys}"
+                safe_matched_keys = ",".join(
+                    loc_identities[k]["safe_location_key"] for k, _, _, _ in loc_matches_for_station[sid]
+                )
+                model_excluded_stations[sid] = f"ambiguous_multiple_forecast_locations:{safe_matched_keys}"
             else:
                 reasons = [
-                    f"{lk}:{loc_exclusions[lk][sid]}"
+                    f"{loc_identities[lk]['safe_location_key']}:{loc_exclusions[lk][sid]}"
                     for lk in sorted(loc_map.keys())
                     if sid in loc_exclusions[lk]
                 ]
@@ -699,15 +1009,14 @@ def run_backtest_report(
             "rejected_post_event_hours": total_rejected_post_event,
             "by_location": by_location,
             "by_station": flat_station_results,
+            "fallback_reference_by_station": flat_fallback_results,
             "excluded_stations": model_excluded_stations,
         }
 
     decision_eval = evaluate_decision_outcomes(decisions, verified_outcomes)
 
     observed_station_hours = sum(len(h) for h in obs_by_station.values())
-    matched_observed_station_hours = sum(
-        len(obs_by_station[sid]) for sid in matched_station_ids_global if sid in obs_by_station
-    )
+    matched_observed_station_hours = len(matched_station_hours_global)
     if total_paired_samples > 0 and matched_observed_station_hours >= n_expected_hours:
         report_status = "PASS"
     elif observed_station_hours > 0 or len(fcst_by_model_loc_hour) > 0:
@@ -748,12 +1057,21 @@ def run_backtest_report(
         "total_paired_variable_samples": total_paired_samples,
         "missing_evidence_reasons": missing_reasons,
         "pairing_policy": {
-            "township_rule": "Canonical township:<geocode>:<town_name> pairs strictly with observations where town == town_name.",
+            "township_rule": "Canonical township:<geocode>:<town_name> enforces town == town_name strictly per observation row/hour; missing or mismatched rows are excluded.",
             "point_rule": "Point forecasts (case:<case_id>:...) pair via explicit location_station_map or explicit PointPairingPolicy (distance_km, abs(elevation_diff_m), allowed_station_roles); unmapped/missing identifiers fail closed.",
-            "location_station_map": {k: list(v) for k, v in sorted(norm_loc_map.items())},
+            "location_station_map": dict(sorted(safe_loc_map_public.items())),
             "point_pairing_policy": point_pairing_policy.to_public_dict() if point_pairing_policy is not None else None,
             "target_location_configured": target_coords is not None,
             "target_elevation_m": round(target_coords["elevation_m"], 1) if target_coords is not None else None,
+        },
+        "fallback_reference_summary": {
+            "enabled": bool(norm_fallback_refs),
+            "fallback_station_count": len(fallback_station_ids_global),
+            "fallback_paired_variable_samples": total_fallback_paired_samples,
+            "reference_types_used": sorted(fallback_reference_types_used),
+            "included_in_precision_metrics": False,
+            "eligible_for_wp08_calibration": False,
+            "promotion_policy": "Fallback reference stations are strictly opt-in diagnostic references; never merged into validated precision-station metrics, never promote status to PASS, and never eligible for WP-08 calibration.",
         },
         "excluded_observations": excluded_observations,
         "excluded_forecasts": excluded_forecasts,
