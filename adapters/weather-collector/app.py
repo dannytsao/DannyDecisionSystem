@@ -25,7 +25,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlencode, urlparse
 
 from backfill import generate_expected_hourly_slots
-from backtest import run_backtest_report
+from backtest import PointPairingPolicy, run_backtest_report
 from config import CollectorConfig, get_secret_values, load_config
 from cwa import CWAClient
 from decision import guarded_decision
@@ -84,6 +84,7 @@ class WeatherCollectorService:
         self._lock = threading.Lock()
         self._cache: Dict[str, Any] = {}
         self._last_good_forecasts: Dict[str, Dict[str, Any]] = {}
+        self._last_station_metadata: Dict[str, Dict[str, Any]] = {}
         self._images: Dict[str, Tuple[bytes, str]] = {}
 
     def fetch_open_meteo_model(self, model: str, *, run_id: str) -> Dict[str, Any]:
@@ -253,7 +254,10 @@ class WeatherCollectorService:
             selection = select_representative_stations(
                 self.config.target, obs_bundle["observations"]
             )
-            selected_ids = {s["station_id"] for s in selection["selected_stations"]}
+            self._last_station_metadata = {
+                s["station_id"]: s for s in selection["selected_stations"]
+            }
+            selected_ids = set(self._last_station_metadata.keys())
             inserted = 0
             deduped = 0
             for obs in obs_bundle["observations"]:
@@ -515,6 +519,21 @@ class WeatherCollectorService:
             self._cache = {"monotonic": time.monotonic(), "data": data}
             return data
 
+    def _resolve_station_metadata(self, obs: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+        if self._last_station_metadata:
+            return dict(self._last_station_metadata)
+        latest_with_coords: Dict[str, Dict[str, Any]] = {}
+        for row in obs:
+            sid = row.get("station_id")
+            if sid and row.get("station_lat") is not None and row.get("station_lon") is not None:
+                latest_with_coords[sid] = row
+        if not latest_with_coords:
+            return {}
+        selection = select_representative_stations(
+            self.config.target, list(latest_with_coords.values())
+        )
+        return {s["station_id"]: s for s in selection["selected_stations"]}
+
     def build_backtest_report(self) -> Dict[str, Any]:
         expected_slots = generate_expected_hourly_slots(
             self.config.window_start, self.config.window_end
@@ -522,6 +541,12 @@ class WeatherCollectorService:
         obs = self.store.query_observations(case_id=self.config.target.case_id)
         fcsts = self.store.query_forecasts(case_id=self.config.target.case_id)
         decs = self.store.query_decisions(case_id=self.config.target.case_id)
+        station_meta_map = self._resolve_station_metadata(obs)
+        point_policy = PointPairingPolicy(
+            max_distance_km=self.config.pairing_max_distance_km,
+            max_abs_elevation_diff_m=self.config.pairing_max_elevation_diff_m,
+            allowed_station_roles=self.config.pairing_allowed_station_roles,
+        )
         return run_backtest_report(
             case_id=self.config.target.case_id,
             window_start=self.config.window_start,
@@ -530,6 +555,10 @@ class WeatherCollectorService:
             observations=obs,
             forecasts=fcsts,
             decisions=decs,
+            station_metadata=station_meta_map,
+            location_station_map=self.config.pairing_location_station_map,
+            target_location=self.config.target,
+            point_pairing_policy=point_policy,
         )
 
 

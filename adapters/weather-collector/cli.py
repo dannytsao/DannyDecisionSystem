@@ -15,7 +15,7 @@ from typing import Any, Dict
 
 from app import WeatherCollectorService
 from backfill import generate_expected_hourly_slots, run_backfill
-from backtest import run_backtest_report
+from backtest import PointPairingPolicy, run_backtest_report
 from config import load_config
 from decision import run_policy_comparison_suite
 from reliability import utc_now_iso
@@ -185,6 +185,11 @@ def run_live_evidence_capture(evidence_dir: Path, *, include_auto_archive: bool 
     # WP-07: Reproducible BT-0001 backtest report
     station_meta_map = {s["station_id"]: s for s in selected_stations}
     expected_slots = generate_expected_hourly_slots(cfg.window_start, cfg.window_end)
+    point_policy = PointPairingPolicy(
+        max_distance_km=cfg.pairing_max_distance_km,
+        max_abs_elevation_diff_m=cfg.pairing_max_elevation_diff_m,
+        allowed_station_roles=cfg.pairing_allowed_station_roles,
+    )
     bt0001_report = run_backtest_report(
         case_id=cfg.target.case_id,
         window_start=cfg.window_start,
@@ -194,6 +199,9 @@ def run_live_evidence_capture(evidence_dir: Path, *, include_auto_archive: bool 
         forecasts=svc.store.query_forecasts(case_id=cfg.target.case_id),
         decisions=svc.store.query_decisions(case_id=cfg.target.case_id),
         station_metadata=station_meta_map,
+        location_station_map=cfg.pairing_location_station_map,
+        target_location=cfg.target,
+        point_pairing_policy=point_policy,
     )
     _write_json(evidence_dir / "wp07_bt0001_report.json", bt0001_report)
 
