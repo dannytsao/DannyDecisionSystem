@@ -1,117 +1,647 @@
-"""Isolated public-data acquisition pilot; no private data or arbitrary URL proxy."""
-import json, os, time, threading, hashlib, io, re
-from datetime import datetime, timezone, timedelta
+"""DDS Weather Collector service (WP-01 through WP-08).
+
+Preserves compatibility with the PR #9 pilot endpoints (`/health`, `/forecast`, `/image/cwa`)
+while adding:
+- CWA station observations (O-A0001-001 / O-A0003-001) & township forecast (F-D0047-013)
+- Representative station selection with horizontal distance & elevation delta
+- Append-only SQLite persistence across restarts with content-hash deduplication
+- Official CWA satellite imagery + companion JSON ObsTime preservation & quality checks
+- Reproducible backtest endpoint (`/backtest`) and HOLD-DATA guarded decision endpoint (`/decision`)
+- Reliability metrics endpoint (`/metrics/reliability`) with redacted failure logging
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import urlencode, urljoin, urlparse
-from urllib.request import Request, urlopen
-from urllib.error import HTTPError
-from email.utils import parsedate_to_datetime
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from PIL import Image
-TZ=timezone(timedelta(hours=8))
-BASE="https://api.open-meteo.com/v1/forecast"
-TT="https://www.tropicaltidbits.com/analysis/models/"
-CWA="https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Observation/O-B0028-003.jpg"
-FIELDS="temperature_2m,dew_point_2m,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m".split(",")
-LOCK=threading.Lock()
-CACHE={}
-IMAGES={}
-LAST_GOOD={}
-RETRY_AT={}
-FAIL_COUNT={}
-def now(): return datetime.now(timezone.utc).isoformat()
-def fetch(url,limit=12_000_000):
-    with urlopen(Request(url,headers={"User-Agent":"DDSWeatherCollector/0.1 (personal weather research)","Accept":"*/*"}),timeout=15) as r:
-        b=r.read(limit+1)
-        if len(b)>limit: raise ValueError("response too large")
-        return b,{"url":r.url,"http_status":r.status,"content_type":r.headers.get("Content-Type"),"last_modified":r.headers.get("Last-Modified"),"retrieved_at":now(),"sha256":hashlib.sha256(b).hexdigest()}
-def forecast(model):
-    url=BASE+"?"+urlencode({"latitude":24.42,"longitude":120.87,"elevation":754,"hourly":",".join(FIELDS),"models":model,"timezone":"Asia/Taipei","wind_speed_unit":"ms","forecast_days":7})
-    if time.monotonic()<RETRY_AT.get(model,0):
-        return {**LAST_GOOD.get(model,{}),"status":"PARTIAL" if model in LAST_GOOD else "FAIL","model":model,"stale":True,"error":"rate-limit cooldown active","attempted_at":now()}
-    try:
-        b,meta=fetch(url); d=json.loads(b); h=d["hourly"]; ts=h["time"]
-        if not ts or any(len(h.get(k,[]))!=len(ts) for k in FIELDS): raise ValueError("missing or mismatched hourly fields")
-        target=[{ "time":t, **{k:h[k][i] for k in FIELDS}} for i,t in enumerate(ts) if "2026-12-14T20:00"<=t<="2026-12-15T05:00"]
-        complete=len(target)==10 and all(all(row[k] is not None for k in FIELDS) for row in target)
-        result={**meta,"status":"PASS" if complete else "PARTIAL","model":model,"model_init_utc":None,"location_note":"Approximate Dahu coordinates, elevation override; not surveyed rooftop","units":d.get("hourly_units"),"target":target,"hourly":h}
-        if complete:
-            LAST_GOOD[model]=result
-            FAIL_COUNT.pop(model,None)
-            RETRY_AT.pop(model,None)
-        return result
-    except Exception as e:
-        if isinstance(e,HTTPError) and e.code==429:
-            count=FAIL_COUNT.get(model,0)+1
-            FAIL_COUNT[model]=count
-            delay=min(21600,1800*2**min(count-1,4))
-            retry=e.headers.get("Retry-After","") if e.headers else ""
-            try: delay=max(delay,int(retry))
-            except ValueError:
-                try: delay=max(delay,(parsedate_to_datetime(retry)-datetime.now(timezone.utc)).total_seconds())
-                except (ValueError,TypeError,OverflowError): pass
-            RETRY_AT[model]=time.monotonic()+delay
-        if model in LAST_GOOD:
-            return {**LAST_GOOD[model],"status":"PARTIAL","stale":True,"attempted_at":now(),"error":str(e)}
-        return {"status":"FAIL","model":model,"url":url,"retrieved_at":now(),"error":str(e)}
-def image_result(name,url):
-    try:
-        b,meta=fetch(url)
-        with Image.open(io.BytesIO(b)) as im:
-            fmt=im.format; size=im.size; im.verify()
-        if fmt not in ("PNG","JPEG") or min(size)<100: raise ValueError("unexpected image format or size")
-        IMAGES[name]=(b,"image/png" if fmt=="PNG" else "image/jpeg")
-        return {**meta,"status":"PARTIAL","format":fmt,"dimensions":size,"image_path":"/image/"+name,"note":"Bytes verified; observation/valid time and legend require visual verification"}
-    except Exception as e: return {"status":"FAIL","url":url,"retrieved_at":now(),"error":str(e)}
-def tropical():
-    url=TT+"?model=gfs&region=ea&pkg=mslp_pcpn_frzn"
-    try:
-        b,meta=fetch(url); html=b.decode("utf-8","replace")
-        candidates=[]
-        for raw in re.findall(r"""(?:https?://[^"' <>\s]+|(?:\.\./|/)?(?:analysis/)?models/[^"' <>\s]+)\.png(?:\?[^"' <>\s]*)?""",html,re.I):
-            u=urljoin(url,raw)
-            if urlparse(u).hostname in ("www.tropicaltidbits.com","tropicaltidbits.com") and u not in candidates: candidates.append(u)
-        # Only use actual page-provided candidate URLs; never bypass access controls.
-        results=[image_result("tt-"+str(i),u) for i,u in enumerate(candidates[:3])]
-        return {**meta,"status":"PARTIAL","candidates":candidates[:10],"images":results,"note":"No target-run or legend validation; dynamic JS/Playwright fallback not implemented in this pilot"}
-    except Exception as e: return {"status":"FAIL","url":url,"retrieved_at":now(),"error":str(e)}
-def collect():
-    with LOCK:
-        if CACHE and time.monotonic()-CACHE["monotonic"]<900: return CACHE["data"]
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            fs=[pool.submit(forecast,m) for m in ("gfs_seamless","ecmwf_ifs025")]
-            sat=pool.submit(image_result,"cwa",CWA); tt=pool.submit(tropical)
-            data={"schema":"dds.weather.pilot.v1","retrieved_at":now(),"forecasts":[f.result() for f in fs],"cwa_satellite":sat.result(),"tropical_tidbits":tt.result(),"limitations":["No CWA town API credentials configured","No model run metadata verified","No historical persistence; cache is ephemeral","No automated image interpretation or Playwright yet"]}
-        # Bounded public forecast evidence for the DDS Render log adapter.
-        for forecast_data in data["forecasts"]:
-            print(json.dumps({"event":"dds_forecast_evidence","retrieved_at":forecast_data.get("retrieved_at"),"model":forecast_data["model"],"status":forecast_data["status"],"url":forecast_data.get("url"),"sha256":forecast_data.get("sha256"),"model_init_utc":forecast_data.get("model_init_utc"),"units":forecast_data.get("units"),"target":forecast_data.get("target"),"error":forecast_data.get("error")},ensure_ascii=False,allow_nan=False),flush=True)
-        CACHE.update(monotonic=time.monotonic(),data=data)
-        print(json.dumps({"event":"collection","retrieved_at":data["retrieved_at"],"forecasts":[{"model":x["model"],"status":x["status"],"error":x.get("error")} for x in data["forecasts"]],"cwa":data["cwa_satellite"],"tt":data["tropical_tidbits"]},ensure_ascii=False),flush=True)
-        return data
-class Handler(BaseHTTPRequestHandler):
-    def send(self,status,body,mime):
-        self.send_response(status); self.send_header("Content-Type",mime); self.send_header("Content-Length",str(len(body))); self.send_header("Cache-Control","no-store"); self.end_headers(); self.wfile.write(body)
-    def do_HEAD(self):
-        p=urlparse(self.path).path
-        self.send_response(200 if p in ("/","/health","/forecast") else 404)
-        self.send_header("Cache-Control","no-store")
-        self.end_headers()
-    def do_GET(self):
-        p=urlparse(self.path).path
-        if p=="/health": return self.send(200,b'{"status":"ok","pilot":true}',"application/json")
-        if p in ("/","/forecast"):
-            return self.send(200,json.dumps(collect(),ensure_ascii=False,allow_nan=False).encode(),"application/json")
-        if p=="/image/cwa":
-            collect()
-            if "cwa" in IMAGES and CACHE["data"]["cwa_satellite"]["status"]!="FAIL": return self.send(200,*IMAGES["cwa"])
-        # TT third-party images are not redistributed through the public service.
-        return self.send(404,b'{"error":"not found"}',"application/json")
-if __name__=="__main__":
-    # Collect once on startup and periodically while the free instance is awake.
-    def refresh():
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+from urllib.parse import urlencode, urlparse
+
+from backfill import generate_expected_hourly_slots
+from backtest import run_backtest_report
+from config import CollectorConfig, get_secret_values, load_config
+from cwa import CWAClient
+from decision import guarded_decision
+from reliability import (
+    CooldownTracker,
+    check_freshness,
+    fetch_with_retry,
+    redact_secrets,
+    utc_now_iso,
+    validate_forecast_schema,
+    validate_observation_schema,
+)
+from satellite import acquire_cwa_satellite
+from stations import select_representative_stations
+from storage import AppendOnlyStore
+
+TZ_TST = timezone(timedelta(hours=8))
+OPEN_METEO_BASE = "https://api.open-meteo.com/v1/forecast"
+OPEN_METEO_FIELDS = [
+    "temperature_2m",
+    "dew_point_2m",
+    "relative_humidity_2m",
+    "cloud_cover",
+    "cloud_cover_low",
+    "cloud_cover_mid",
+    "cloud_cover_high",
+    "precipitation",
+    "wind_speed_10m",
+    "wind_direction_10m",
+    "wind_gusts_10m",
+]
+
+
+def _normalize_open_meteo_time(ts_str: str) -> str:
+    if "+" in ts_str or ts_str.endswith("Z"):
+        return ts_str
+    return f"{ts_str}:00+08:00" if len(ts_str) == 16 else f"{ts_str}+08:00"
+
+
+class WeatherCollectorService:
+    """Stateful collector orchestrating acquisition, validation, persistence, and decisioning."""
+
+    def __init__(
+        self,
+        config: Optional[CollectorConfig] = None,
+        *,
+        env: Optional[Dict[str, str]] = None,
+        urlopen_fn: Optional[Callable[..., Any]] = None,
+    ) -> None:
+        self.config = config or load_config(env=env)
+        self._secrets = tuple(get_secret_values(env))
+        self._urlopen_fn = urlopen_fn
+        self.cooldown = CooldownTracker()
+        self.store = AppendOnlyStore(self.config.db_path)
+        self.cwa = CWAClient(env=env, cooldown=self.cooldown, urlopen_fn=urlopen_fn)
+        self._lock = threading.Lock()
+        self._cache: Dict[str, Any] = {}
+        self._last_good_forecasts: Dict[str, Dict[str, Any]] = {}
+        self._images: Dict[str, Tuple[bytes, str]] = {}
+
+    def fetch_open_meteo_model(self, model: str, *, run_id: str) -> Dict[str, Any]:
+        started_at = utc_now_iso()
+        t = self.config.target
+        params = {
+            "latitude": round(t.latitude, 4),
+            "longitude": round(t.longitude, 4),
+            "elevation": round(t.elevation_m, 1),
+            "hourly": ",".join(OPEN_METEO_FIELDS),
+            "models": model,
+            "timezone": "Asia/Taipei",
+            "wind_speed_unit": "ms",
+            "forecast_days": 7,
+            "past_days": 1,
+        }
+        url = OPEN_METEO_BASE + "?" + urlencode(params)
+        try:
+            raw, meta = fetch_with_retry(
+                url,
+                timeout=20,
+                max_retries=2,
+                cooldown=self.cooldown,
+                source_key=f"open_meteo:{model}",
+                extra_secrets=self._secrets,
+                urlopen_fn=self._urlopen_fn,
+            )
+            payload = json.loads(raw.decode("utf-8"))
+            hourly = payload.get("hourly") or {}
+            times = hourly.get("time") or []
+            if not times or any(len(hourly.get(k, [])) != len(times) for k in OPEN_METEO_FIELDS):
+                raise ValueError("Missing or mismatched Open-Meteo hourly fields")
+
+            expected_slots = generate_expected_hourly_slots(
+                self.config.window_start, self.config.window_end
+            )
+            expected_set = set(expected_slots)
+            target_rows: List[Dict[str, Any]] = []
+            inserted = 0
+            deduped = 0
+
+            for idx, ts_raw in enumerate(times):
+                valid_time = _normalize_open_meteo_time(ts_raw)
+                variables = {
+                    "temperature_c": hourly["temperature_2m"][idx],
+                    "dew_point_c": hourly["dew_point_2m"][idx],
+                    "relative_humidity_pct": hourly["relative_humidity_2m"][idx],
+                    "cloud_cover_pct": hourly["cloud_cover"][idx],
+                    "cloud_cover_low_pct": hourly["cloud_cover_low"][idx],
+                    "cloud_cover_mid_pct": hourly["cloud_cover_mid"][idx],
+                    "cloud_cover_high_pct": hourly["cloud_cover_high"][idx],
+                    "precipitation_mm": hourly["precipitation"][idx],
+                    "wind_speed_ms": hourly["wind_speed_10m"][idx],
+                    "wind_direction_deg": hourly["wind_direction_10m"][idx],
+                    "gust_speed_ms": hourly["wind_gusts_10m"][idx],
+                }
+                rec = {
+                    "case_id": t.case_id,
+                    "source": "open_meteo",
+                    "model": model,
+                    "location_key": f"case:{t.case_id}:elev_{int(round(t.elevation_m))}m",
+                    "issue_time": None,
+                    "run_time": None,  # Open-Meteo does not expose authoritative model_init_utc
+                    "valid_time": valid_time,
+                    "acquired_at": meta["acquired_at"],
+                    "variables": variables,
+                    "payload_sha256": meta["sha256"],
+                    "provenance": {
+                        "url": meta["url"],
+                        "http_status": meta["http_status"],
+                        "elevation_used_m": payload.get("elevation"),
+                        "model_init_utc": None,
+                    },
+                }
+                ok_schema, errs = validate_forecast_schema(rec)
+                if not ok_schema:
+                    self.store.record_failure(
+                        source="open_meteo",
+                        dataset_id=model,
+                        stage="schema_validation",
+                        error_type="SchemaValidationError",
+                        error_message=",".join(errs),
+                        context={"valid_time": valid_time},
+                        extra_secrets=self._secrets,
+                    )
+                    continue
+                was_inserted, _ = self.store.append_forecast(rec)
+                if was_inserted:
+                    inserted += 1
+                else:
+                    deduped += 1
+                if valid_time in expected_set:
+                    target_rows.append({"time": valid_time, **variables})
+
+            complete = len(target_rows) == len(expected_slots) and all(
+                row["cloud_cover_pct"] is not None for row in target_rows
+            )
+            status = "PASS" if complete else "PARTIAL"
+            result = {
+                **meta,
+                "status": status,
+                "model": model,
+                "model_init_utc": None,
+                "location_public": t.public_metadata(),
+                "units": payload.get("hourly_units"),
+                "target": target_rows,
+                "persisted": {"inserted": inserted, "deduplicated": deduped},
+            }
+            if complete:
+                self._last_good_forecasts[model] = result
+            self.store.record_collection_run(
+                run_id=run_id,
+                started_at=started_at,
+                finished_at=utc_now_iso(),
+                source="open_meteo",
+                dataset_id=model,
+                status=status,
+                records_inserted=inserted,
+                records_deduplicated=deduped,
+                http_status=meta["http_status"],
+                latency_ms=meta["latency_ms"],
+                extra_secrets=self._secrets,
+            )
+            return result
+        except Exception as exc:
+            err_safe = redact_secrets(str(exc), self._secrets)
+            self.store.record_failure(
+                source="open_meteo",
+                dataset_id=model,
+                stage="fetch",
+                error_type=type(exc).__name__,
+                error_message=err_safe,
+                extra_secrets=self._secrets,
+            )
+            self.store.record_collection_run(
+                run_id=run_id,
+                started_at=started_at,
+                finished_at=utc_now_iso(),
+                source="open_meteo",
+                dataset_id=model,
+                status="FAIL",
+                error=err_safe,
+                extra_secrets=self._secrets,
+            )
+            if model in self._last_good_forecasts:
+                return {
+                    **self._last_good_forecasts[model],
+                    "status": "PARTIAL",
+                    "stale": True,
+                    "attempted_at": utc_now_iso(),
+                    "error": err_safe,
+                }
+            return {
+                "status": "FAIL",
+                "model": model,
+                "acquired_at": utc_now_iso(),
+                "error": err_safe,
+            }
+
+    def collect_cwa_observations(self, *, run_id: str) -> Dict[str, Any]:
+        started_at = utc_now_iso()
+        try:
+            obs_bundle = self.cwa.fetch_station_observations(
+                dataset_id="O-A0001-001",
+                case_id=self.config.target.case_id,
+            )
+            selection = select_representative_stations(
+                self.config.target, obs_bundle["observations"]
+            )
+            selected_ids = {s["station_id"] for s in selection["selected_stations"]}
+            inserted = 0
+            deduped = 0
+            for obs in obs_bundle["observations"]:
+                if obs["station_id"] not in selected_ids:
+                    continue
+                ok_schema, errs = validate_observation_schema(obs)
+                if not ok_schema:
+                    self.store.record_failure(
+                        source=obs["source"],
+                        dataset_id="O-A0001-001",
+                        stage="schema_validation",
+                        error_type="SchemaValidationError",
+                        error_message=",".join(errs),
+                        context={"station_id": obs["station_id"]},
+                        extra_secrets=self._secrets,
+                    )
+                    continue
+                was_inserted, _ = self.store.append_observation(obs)
+                if was_inserted:
+                    inserted += 1
+                else:
+                    deduped += 1
+
+            status = "PASS" if obs_bundle["freshness"]["fresh"] and selected_ids else "PARTIAL"
+            self.store.record_collection_run(
+                run_id=run_id,
+                started_at=started_at,
+                finished_at=utc_now_iso(),
+                source=obs_bundle["meta"]["source_label"],
+                dataset_id="O-A0001-001",
+                status=status,
+                records_inserted=inserted,
+                records_deduplicated=deduped,
+                http_status=obs_bundle["meta"]["http_status"],
+                latency_ms=obs_bundle["meta"]["latency_ms"],
+                extra_secrets=self._secrets,
+            )
+            return {
+                "status": status,
+                "dataset_id": "O-A0001-001",
+                "issue_time": obs_bundle["issue_time"],
+                "acquired_at": obs_bundle["acquired_at"],
+                "freshness": obs_bundle["freshness"],
+                "auth_mode": obs_bundle["meta"]["auth_mode"],
+                "fallback_used": obs_bundle["meta"]["fallback_used"],
+                "total_taiwan_stations": obs_bundle["station_count"],
+                "selection": selection,
+                "persisted": {"inserted": inserted, "deduplicated": deduped},
+            }
+        except Exception as exc:
+            err_safe = redact_secrets(str(exc), self._secrets)
+            self.store.record_failure(
+                source="cwa",
+                dataset_id="O-A0001-001",
+                stage="fetch",
+                error_type=type(exc).__name__,
+                error_message=err_safe,
+                extra_secrets=self._secrets,
+            )
+            self.store.record_collection_run(
+                run_id=run_id,
+                started_at=started_at,
+                finished_at=utc_now_iso(),
+                source="cwa",
+                dataset_id="O-A0001-001",
+                status="FAIL",
+                error=err_safe,
+                extra_secrets=self._secrets,
+            )
+            return {"status": "FAIL", "dataset_id": "O-A0001-001", "error": err_safe}
+
+    def collect_cwa_township_forecast(self, *, run_id: str) -> Dict[str, Any]:
+        started_at = utc_now_iso()
+        try:
+            res = self.cwa.fetch_township_forecast(
+                dataset_id="F-D0047-013",
+                town_name=self.config.target.town,
+                case_id=self.config.target.case_id,
+            )
+            inserted = 0
+            deduped = 0
+            for rec in res["forecasts"]:
+                ok_schema, _ = validate_forecast_schema(rec)
+                if not ok_schema:
+                    continue
+                was_inserted, _ = self.store.append_forecast(rec)
+                if was_inserted:
+                    inserted += 1
+                else:
+                    deduped += 1
+            status = "PASS" if res["freshness"]["fresh"] and res["record_count"] > 0 else "PARTIAL"
+            self.store.record_collection_run(
+                run_id=run_id,
+                started_at=started_at,
+                finished_at=utc_now_iso(),
+                source=res["meta"]["source_label"],
+                dataset_id="F-D0047-013",
+                status=status,
+                records_inserted=inserted,
+                records_deduplicated=deduped,
+                http_status=res["meta"]["http_status"],
+                latency_ms=res["meta"]["latency_ms"],
+                extra_secrets=self._secrets,
+            )
+            return {
+                "status": status,
+                "dataset_id": "F-D0047-013",
+                "town_name": res["town_name"],
+                "issue_time": res["issue_time"],
+                "acquired_at": res["acquired_at"],
+                "freshness": res["freshness"],
+                "record_count": res["record_count"],
+                "persisted": {"inserted": inserted, "deduplicated": deduped},
+                "sample_weather_texts": sorted(
+                    {r["variables"].get("weather_text") for r in res["forecasts"][:12] if r["variables"].get("weather_text")}
+                ),
+            }
+        except Exception as exc:
+            err_safe = redact_secrets(str(exc), self._secrets)
+            self.store.record_failure(
+                source="cwa",
+                dataset_id="F-D0047-013",
+                stage="fetch",
+                error_type=type(exc).__name__,
+                error_message=err_safe,
+                extra_secrets=self._secrets,
+            )
+            self.store.record_collection_run(
+                run_id=run_id,
+                started_at=started_at,
+                finished_at=utc_now_iso(),
+                source="cwa",
+                dataset_id="F-D0047-013",
+                status="FAIL",
+                error=err_safe,
+                extra_secrets=self._secrets,
+            )
+            return {"status": "FAIL", "dataset_id": "F-D0047-013", "error": err_safe}
+
+    def collect_satellite(self, *, run_id: str) -> Dict[str, Any]:
+        started_at = utc_now_iso()
+        products: Dict[str, Any] = {}
+        inserted = 0
+        deduped = 0
+        any_pass = False
+        for ds_id in ("O-B0028-003", "O-B0032-004"):
+            rec, img_bytes = acquire_cwa_satellite(
+                ds_id,
+                save_dir=self.config.satellite_dir,
+                cooldown=self.cooldown,
+                urlopen_fn=self._urlopen_fn,
+            )
+            products[ds_id] = rec
+            if rec["status"] in ("PASS", "PARTIAL") and img_bytes is not None:
+                any_pass = any_pass or (rec["status"] == "PASS")
+                mime = "image/png" if rec.get("image_format") == "PNG" else "image/jpeg"
+                self._images[ds_id] = (img_bytes, mime)
+                if ds_id == "O-B0028-003":
+                    self._images["cwa"] = (img_bytes, mime)
+                was_inserted, _ = self.store.append_satellite(rec)
+                if was_inserted:
+                    inserted += 1
+                else:
+                    deduped += 1
+            else:
+                self.store.record_failure(
+                    source="cwa_s3_satellite",
+                    dataset_id=ds_id,
+                    stage="acquire",
+                    error_type="SatelliteAcquisitionError",
+                    error_message=str(rec.get("error") or rec["quality"].get("reason")),
+                    extra_secrets=self._secrets,
+                )
+
+        overall = "PASS" if any_pass else ("PARTIAL" if inserted + deduped > 0 else "FAIL")
+        self.store.record_collection_run(
+            run_id=run_id,
+            started_at=started_at,
+            finished_at=utc_now_iso(),
+            source="cwa_s3_satellite",
+            dataset_id="O-B0028-003+O-B0032-004",
+            status=overall,
+            records_inserted=inserted,
+            records_deduplicated=deduped,
+            extra_secrets=self._secrets,
+        )
+        return {"status": overall, "products": products, "persisted": {"inserted": inserted, "deduplicated": deduped}}
+
+    def collect_all(self, *, force: bool = False) -> Dict[str, Any]:
+        with self._lock:
+            if (
+                not force
+                and self._cache
+                and (time.monotonic() - self._cache["monotonic"]) < self.config.cache_ttl_seconds
+            ):
+                return self._cache["data"]
+
+            run_id = f"run-{uuid.uuid4().hex[:12]}"
+            with ThreadPoolExecutor(max_workers=5) as pool:
+                f_gfs = pool.submit(self.fetch_open_meteo_model, "gfs_seamless", run_id=run_id)
+                f_ec = pool.submit(self.fetch_open_meteo_model, "ecmwf_ifs025", run_id=run_id)
+                f_obs = pool.submit(self.collect_cwa_observations, run_id=run_id)
+                f_town = pool.submit(self.collect_cwa_township_forecast, run_id=run_id)
+                f_sat = pool.submit(self.collect_satellite, run_id=run_id)
+
+                forecasts = [f_gfs.result(), f_ec.result()]
+                obs_res = f_obs.result()
+                town_res = f_town.result()
+                sat_res = f_sat.result()
+
+            expected_slots = generate_expected_hourly_slots(
+                self.config.window_start, self.config.window_end
+            )
+            model_clouds = {
+                f["model"]: [row.get("cloud_cover_pct") for row in (f.get("target") or [])]
+                for f in forecasts
+                if "model" in f
+            }
+            model_freshness = {
+                f["model"]: (
+                    f.get("status") in ("PASS", "PARTIAL")
+                    and not f.get("stale", False)
+                    and check_freshness(f.get("acquired_at"), max_age_seconds=3600)["fresh"]
+                )
+                for f in forecasts
+                if "model" in f
+            }
+            obs_fresh = bool(obs_res.get("freshness", {}).get("fresh"))
+            obs_count = len((obs_res.get("selection") or {}).get("selected_stations") or [])
+
+            dec = guarded_decision(
+                case_id=self.config.target.case_id,
+                window_start=self.config.window_start,
+                window_end=self.config.window_end,
+                expected_hours=len(expected_slots),
+                model_clouds=model_clouds,
+                model_freshness=model_freshness,
+                station_obs_fresh=obs_fresh,
+                station_obs_count=obs_count,
+                cwa_weather_texts=town_res.get("sample_weather_texts") or [],
+            )
+            self.store.append_decision(dec)
+
+            cwa_primary_sat = (sat_res.get("products") or {}).get("O-B0028-003", {})
+            data = {
+                "schema": "dds.weather.collector.v2",
+                "run_id": run_id,
+                "retrieved_at": utc_now_iso(),
+                "config": self.config.public_summary(),
+                "forecasts": forecasts,
+                "cwa_observations": obs_res,
+                "cwa_township_forecast": town_res,
+                "cwa_satellite": cwa_primary_sat,
+                "satellite": sat_res,
+                "decision": dec,
+                "storage_counts": self.store.table_counts(),
+                "reliability": self.store.get_reliability_metrics(window_days=7),
+            }
+            self._cache = {"monotonic": time.monotonic(), "data": data}
+            return data
+
+    def build_backtest_report(self) -> Dict[str, Any]:
+        expected_slots = generate_expected_hourly_slots(
+            self.config.window_start, self.config.window_end
+        )
+        obs = self.store.query_observations(case_id=self.config.target.case_id)
+        fcsts = self.store.query_forecasts(case_id=self.config.target.case_id)
+        decs = self.store.query_decisions(case_id=self.config.target.case_id)
+        return run_backtest_report(
+            case_id=self.config.target.case_id,
+            window_start=self.config.window_start,
+            window_end=self.config.window_end,
+            expected_hours=expected_slots,
+            observations=obs,
+            forecasts=fcsts,
+            decisions=decs,
+        )
+
+
+def make_handler(service: WeatherCollectorService):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:  # pragma: no cover
+            # Emit structured, redacted logs instead of raw default stderr output
+            msg = redact_secrets(format % args, service._secrets)
+            print(json.dumps({"event": "http_access", "message": msg}, ensure_ascii=False), flush=True)
+
+        def send_json(self, status: int, payload: Any) -> None:
+            body = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def send_bytes(self, status: int, body: bytes, mime: str) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_HEAD(self) -> None:
+            path = urlparse(self.path).path
+            known = {
+                "/",
+                "/health",
+                "/forecast",
+                "/observations",
+                "/satellite",
+                "/decision",
+                "/backtest",
+                "/metrics/reliability",
+            }
+            self.send_response(200 if path in known else 404)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+
+        def do_GET(self) -> None:
+            path = urlparse(self.path).path
+            if path == "/health":
+                return self.send_json(
+                    200,
+                    {
+                        "status": "ok",
+                        "schema": "dds.weather.collector.v2",
+                        "cwa_api_key_present": service.config.cwa_api_key_present,
+                        "storage_counts": service.store.table_counts(),
+                    },
+                )
+            if path in ("/", "/forecast"):
+                return self.send_json(200, service.collect_all())
+            if path == "/observations":
+                data = service.collect_all()
+                return self.send_json(200, data["cwa_observations"])
+            if path == "/satellite":
+                data = service.collect_all()
+                return self.send_json(200, data["satellite"])
+            if path == "/decision":
+                data = service.collect_all()
+                return self.send_json(200, data["decision"])
+            if path == "/backtest":
+                return self.send_json(200, service.build_backtest_report())
+            if path == "/metrics/reliability":
+                return self.send_json(
+                    200,
+                    {
+                        "storage_counts": service.store.table_counts(),
+                        "reliability": service.store.get_reliability_metrics(window_days=7),
+                    },
+                )
+            if path in ("/image/cwa", "/image/O-B0028-003", "/image/O-B0032-004"):
+                service.collect_all()
+                key = "cwa" if path == "/image/cwa" else path.split("/")[-1]
+                if key in service._images:
+                    body, mime = service._images[key]
+                    return self.send_bytes(200, body, mime)
+            return self.send_json(404, {"error": "not found"})
+
+    return Handler
+
+
+def create_server(
+    service: WeatherCollectorService,
+    host: str = "0.0.0.0",
+    port: Optional[int] = None,
+) -> ThreadingHTTPServer:
+    bind_port = service.config.port if port is None else port
+    return ThreadingHTTPServer((host, bind_port), make_handler(service))
+
+
+if __name__ == "__main__":  # pragma: no cover
+    svc = WeatherCollectorService()
+
+    def _refresh_loop() -> None:
         while True:
-            try: collect()
-            except Exception as e: print(json.dumps({"event":"refresh_error","error":str(e)}),flush=True)
-            time.sleep(1800)
-    threading.Thread(target=refresh,daemon=True).start()
-    ThreadingHTTPServer(("0.0.0.0",int(os.environ.get("PORT","10000"))),Handler).serve_forever()
+            try:
+                svc.collect_all(force=True)
+            except Exception as exc:
+                print(
+                    json.dumps(
+                        {"event": "refresh_error", "error": redact_secrets(str(exc), svc._secrets)},
+                        ensure_ascii=False,
+                    ),
+                    flush=True,
+                )
+            time.sleep(svc.config.refresh_interval_seconds)
+
+    threading.Thread(target=_refresh_loop, daemon=True).start()
+    create_server(svc).serve_forever()

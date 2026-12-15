@@ -1,0 +1,194 @@
+{
+  "captured_at": "2026-12-15T02:38:29.775633+00:00",
+  "case_id": "DDS-ASTRO-BT-0001",
+  "cwa_rest_credential_probe": {
+    "checked_at": "2026-12-15T02:38:24.934055+00:00",
+    "cwa_api_key_present": false,
+    "dataset_id": "O-A0001-001",
+    "env_var_source": null,
+    "http_status": null,
+    "note": "No CWA_API_KEY or CWA_AUTHORIZATION configured; opendata.cwa.gov.tw REST API requires owner credential.",
+    "rest_status": "MISSING_CREDENTIAL"
+  },
+  "datasets_tested": {
+    "F-D0047-013": {
+      "acquired_at": "2026-12-15T02:38:27.804005+00:00",
+      "auth_mode": "cwa_official_s3_public_opendata",
+      "freshness": {
+        "age_seconds": 15866.8,
+        "fresh": true,
+        "max_age_seconds": 21600,
+        "reason": "ok"
+      },
+      "http_status": 200,
+      "issue_time": "2026-12-15T06:14:01+08:00",
+      "last_modified": "Mon, 14 Dec 2026 22:15:37 GMT",
+      "record_count": 56,
+      "sample_first_3_hours": [
+        {
+          "valid_time": "2026-12-15T06:00:00+08:00",
+          "variables": {
+            "dew_point_c": 11.0,
+            "pop_pct": 0.0,
+            "relative_humidity_pct": 91.0,
+            "temperature_c": 12.0,
+            "weather_code": "01",
+            "weather_text": "晴",
+            "wind_direction_text": "東北風",
+            "wind_speed_ms": 4.0
+          }
+        },
+        {
+          "valid_time": "2026-12-15T07:00:00+08:00",
+          "variables": {
+            "dew_point_c": 11.0,
+            "pop_pct": 0.0,
+            "relative_humidity_pct": 89.0,
+            "temperature_c": 12.0,
+            "weather_code": "01",
+            "weather_text": "晴"
+          }
+        },
+        {
+          "valid_time": "2026-12-15T08:00:00+08:00",
+          "variables": {
+            "dew_point_c": 12.0,
+            "pop_pct": 0.0,
+            "relative_humidity_pct": 87.0,
+            "temperature_c": 14.0,
+            "weather_code": "01",
+            "weather_text": "晴"
+          }
+        }
+      ],
+      "sha256": "42cb95802ac39de166f7aa4850d5aab2dd94941fd41b9bc1fde3de7f6ab246a0",
+      "town_name": "大湖鄉",
+      "url": "https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Forecast/F-D0047-013.json"
+    },
+    "O-A0001-001": {
+      "acquired_at": "2026-12-15T02:38:25.869874+00:00",
+      "auth_mode": "cwa_official_s3_public_opendata",
+      "freshness": {
+        "age_seconds": 620.9,
+        "fresh": true,
+        "max_age_seconds": 5400,
+        "reason": "ok"
+      },
+      "http_status": 200,
+      "issue_time": "2026-12-15T10:28:05+08:00",
+      "last_modified": "Tue, 15 Dec 2026 02:28:17 GMT",
+      "sample_representative_stations": [
+        {
+          "obs_time": "2026-12-15T10:00:00+08:00",
+          "station_alt_m": 850.0,
+          "station_id": "C0E610",
+          "station_name": "馬都安",
+          "variables": {
+            "air_pressure_hpa": 926.4,
+            "gust_speed_ms": null,
+            "precipitation_mm": 0.0,
+            "relative_humidity_pct": 99.0,
+            "sunshine_duration_hr": null,
+            "temperature_c": 15.4,
+            "visibility_desc": null,
+            "weather_text": "晴",
+            "wind_direction_deg": 0.0,
+            "wind_speed_ms": 0.0
+          }
+        },
+        {
+          "obs_time": "2026-12-15T10:00:00+08:00",
+          "station_alt_m": 286.0,
+          "station_id": "K2E710",
+          "station_name": "苗改生物防治研究中心",
+          "variables": {
+            "air_pressure_hpa": 988.6,
+            "gust_speed_ms": null,
+            "precipitation_mm": 0.0,
+            "relative_humidity_pct": 68.0,
+            "sunshine_duration_hr": null,
+            "temperature_c": 19.2,
+            "visibility_desc": null,
+            "weather_text": "晴",
+            "wind_direction_deg": 340.0,
+            "wind_speed_ms": 2.0
+          }
+        },
+        {
+          "obs_time": "2026-12-15T10:00:00+08:00",
+          "station_alt_m": 1018.0,
+          "station_id": "C2F990",
+          "station_name": "摩天嶺",
+          "variables": {
+            "air_pressure_hpa": 907.4,
+            "gust_speed_ms": null,
+            "precipitation_mm": 0.0,
+            "relative_humidity_pct": 66.0,
+            "sunshine_duration_hr": null,
+            "temperature_c": 21.0,
+            "visibility_desc": null,
+            "weather_text": "晴",
+            "wind_direction_deg": 210.0,
+            "wind_speed_ms": 1.3
+          }
+        },
+        {
+          "obs_time": "2026-12-15T10:00:00+08:00",
+          "station_alt_m": 549.0,
+          "station_id": "C2E990",
+          "station_name": "新坪頂",
+          "variables": {
+            "air_pressure_hpa": 957.8,
+            "gust_speed_ms": null,
+            "precipitation_mm": 0.0,
+            "relative_humidity_pct": 74.0,
+            "sunshine_duration_hr": null,
+            "temperature_c": 19.6,
+            "visibility_desc": null,
+            "weather_text": "晴",
+            "wind_direction_deg": 20.0,
+            "wind_speed_ms": 1.9
+          }
+        },
+        {
+          "obs_time": "2026-12-15T10:00:00+08:00",
+          "station_alt_m": 1328.0,
+          "station_id": "C0E950",
+          "station_name": "松安",
+          "variables": {
+            "air_pressure_hpa": 873.8,
+            "gust_speed_ms": null,
+            "precipitation_mm": 0.0,
+            "relative_humidity_pct": 77.0,
+            "sunshine_duration_hr": null,
+            "temperature_c": 17.8,
+            "visibility_desc": null,
+            "weather_text": "晴",
+            "wind_direction_deg": 292.0,
+            "wind_speed_ms": 0.4
+          }
+        }
+      ],
+      "sha256": "4fe4b5ce371c31b18ff012196e79095a144bb67b69bfe7c0c8e9b21c24ccd428",
+      "station_count": 873,
+      "url": "https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Observation/O-A0001-001.json"
+    },
+    "O-A0003-001": {
+      "acquired_at": "2026-12-15T02:38:26.648135+00:00",
+      "auth_mode": "cwa_official_s3_public_opendata",
+      "freshness": {
+        "age_seconds": 366.7,
+        "fresh": true,
+        "max_age_seconds": 5400,
+        "reason": "ok"
+      },
+      "http_status": 200,
+      "issue_time": "2026-12-15T10:32:20+08:00",
+      "last_modified": "Tue, 15 Dec 2026 02:33:17 GMT",
+      "sha256": "219f60cc12f4c50524d1b6caa942c7990afc084f660000e9ce15f9195de6d562",
+      "station_count": 360,
+      "url": "https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Observation/O-A0003-001.json"
+    }
+  },
+  "schema": "dds.weather.wp01_evidence.v1"
+}

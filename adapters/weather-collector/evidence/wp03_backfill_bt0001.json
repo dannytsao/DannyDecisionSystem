@@ -1,0 +1,235 @@
+{
+  "bt0001_backfill": {
+    "auto_archive_summary": "skipped_by_flag_or_awaiting_publication_cycle",
+    "case_id": "DDS-ASTRO-BT-0001",
+    "codis_probe": {
+      "checked_at": "2026-12-15T02:38:35.877051+00:00",
+      "http_status": 200,
+      "note": "CODiS automated HTTP request rejected by upstream WAF; per policy, access controls are not bypassed.",
+      "status": "BLOCKED_BY_WAF",
+      "url": "https://codis.cwa.gov.tw/api/station_data"
+    },
+    "manned_archive_summary": {
+      "archive_last_modified": "Mon, 14 Dec 2026 04:30:19 GMT",
+      "archive_max_obs_time": "2026-12-14T00:00:00+08:00",
+      "archive_min_obs_time": "2026-11-13T01:00:00+08:00",
+      "archive_sent": "2026-12-14T12:30:05+08:00",
+      "case_id": "DDS-ASTRO-BT-0001",
+      "dataset_id": "C-B0024-001",
+      "expected_records_for_matched_stations": 30,
+      "expected_slots": [
+        "2026-12-14T20:00:00+08:00",
+        "2026-12-14T21:00:00+08:00",
+        "2026-12-14T22:00:00+08:00",
+        "2026-12-14T23:00:00+08:00",
+        "2026-12-15T00:00:00+08:00",
+        "2026-12-15T01:00:00+08:00",
+        "2026-12-15T02:00:00+08:00",
+        "2026-12-15T03:00:00+08:00",
+        "2026-12-15T04:00:00+08:00",
+        "2026-12-15T05:00:00+08:00"
+      ],
+      "observed_records": 0,
+      "station_coverage": {
+        "467280": {
+          "archive_first_obs": "2026-11-13T01:00:00+08:00",
+          "archive_last_obs": "2026-12-14T00:00:00+08:00",
+          "expected_hours": 10,
+          "missing_hours": 10,
+          "observed_hours": 0,
+          "publication_delay_detected": true,
+          "station_name": "後龍"
+        },
+        "467490": {
+          "archive_first_obs": "2026-11-13T01:00:00+08:00",
+          "archive_last_obs": "2026-12-14T00:00:00+08:00",
+          "expected_hours": 10,
+          "missing_hours": 10,
+          "observed_hours": 0,
+          "publication_delay_detected": true,
+          "station_name": "臺中"
+        },
+        "467571": {
+          "archive_first_obs": "2026-11-13T01:00:00+08:00",
+          "archive_last_obs": "2026-12-14T00:00:00+08:00",
+          "expected_hours": 10,
+          "missing_hours": 10,
+          "observed_hours": 0,
+          "publication_delay_detected": true,
+          "station_name": "新竹"
+        }
+      },
+      "stations_not_in_dataset": [],
+      "status": "PARTIAL_PUBLICATION_DELAY",
+      "substituted_with_forecast": false,
+      "window_end": "2026-12-15T05:00:00+08:00",
+      "window_start": "2026-12-14T20:00:00+08:00"
+    },
+    "substituted_with_forecast": false,
+    "window_end": "2026-12-15T05:00:00+08:00",
+    "window_start": "2026-12-14T20:00:00+08:00"
+  },
+  "captured_at": "2026-12-15T02:38:39.806824+00:00",
+  "parser_verification_on_published_archive_20261213": {
+    "archive_last_modified": "Mon, 14 Dec 2026 04:30:19 GMT",
+    "archive_max_obs_time": "2026-12-14T00:00:00+08:00",
+    "archive_min_obs_time": "2026-11-13T01:00:00+08:00",
+    "archive_sent": "2026-12-14T12:30:05+08:00",
+    "case_id": "VERIFY-CB0024-20261213",
+    "dataset_id": "C-B0024-001",
+    "expected_records_for_matched_stations": 15,
+    "expected_slots": [
+      "2026-12-13T20:00:00+08:00",
+      "2026-12-13T21:00:00+08:00",
+      "2026-12-13T22:00:00+08:00",
+      "2026-12-13T23:00:00+08:00",
+      "2026-12-14T00:00:00+08:00"
+    ],
+    "observed_records": 15,
+    "station_coverage": {
+      "467280": {
+        "archive_first_obs": "2026-11-13T01:00:00+08:00",
+        "archive_last_obs": "2026-12-14T00:00:00+08:00",
+        "expected_hours": 5,
+        "missing_hours": 0,
+        "observed_hours": 5,
+        "publication_delay_detected": false,
+        "station_name": "後龍"
+      },
+      "467490": {
+        "archive_first_obs": "2026-11-13T01:00:00+08:00",
+        "archive_last_obs": "2026-12-14T00:00:00+08:00",
+        "expected_hours": 5,
+        "missing_hours": 0,
+        "observed_hours": 5,
+        "publication_delay_detected": false,
+        "station_name": "臺中"
+      },
+      "467571": {
+        "archive_first_obs": "2026-11-13T01:00:00+08:00",
+        "archive_last_obs": "2026-12-14T00:00:00+08:00",
+        "expected_hours": 5,
+        "missing_hours": 0,
+        "observed_hours": 5,
+        "publication_delay_detected": false,
+        "station_name": "新竹"
+      }
+    },
+    "stations_not_in_dataset": [],
+    "status": "PASS",
+    "substituted_with_forecast": false,
+    "window_end": "2026-12-14T00:00:00+08:00",
+    "window_start": "2026-12-13T20:00:00+08:00"
+  },
+  "parser_verification_sample_records": [
+    {
+      "acquired_at": "2026-12-15T02:38:39.581218+00:00",
+      "case_id": "VERIFY-CB0024-20261213",
+      "county": null,
+      "data_status": "OBSERVED",
+      "dataset_id": "C-B0024-001",
+      "issue_time": "2026-12-14T12:30:05+08:00",
+      "obs_time": "2026-12-13T20:00:00+08:00",
+      "payload_sha256": "26c4f68f1d0aa9ec9a2f7d44b97df25a37274cd88c806e704db58915c1758d0d",
+      "provenance": {
+        "archive_dataset_id": "C-B0024-001",
+        "archive_sent": "2026-12-14T12:30:05+08:00",
+        "http_status": 200,
+        "last_modified": "Mon, 14 Dec 2026 04:30:19 GMT",
+        "substituted_with_forecast": false,
+        "url": "https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Climate/C-B0024-001.json"
+      },
+      "source": "cwa_archive_C-B0024-001",
+      "station_alt_m": null,
+      "station_id": "467280",
+      "station_lat": null,
+      "station_lon": null,
+      "station_name": "後龍",
+      "town": null,
+      "variables": {
+        "air_pressure_hpa": 1011.9,
+        "precipitation_mm": 0.0,
+        "relative_humidity_pct": 92.0,
+        "sunshine_duration_hr": 0.0,
+        "temperature_c": 22.6,
+        "visibility_desc": null,
+        "weather_text": null,
+        "wind_direction_deg": null,
+        "wind_speed_ms": 1.2
+      }
+    },
+    {
+      "acquired_at": "2026-12-15T02:38:39.581218+00:00",
+      "case_id": "VERIFY-CB0024-20261213",
+      "county": null,
+      "data_status": "OBSERVED",
+      "dataset_id": "C-B0024-001",
+      "issue_time": "2026-12-14T12:30:05+08:00",
+      "obs_time": "2026-12-13T21:00:00+08:00",
+      "payload_sha256": "26c4f68f1d0aa9ec9a2f7d44b97df25a37274cd88c806e704db58915c1758d0d",
+      "provenance": {
+        "archive_dataset_id": "C-B0024-001",
+        "archive_sent": "2026-12-14T12:30:05+08:00",
+        "http_status": 200,
+        "last_modified": "Mon, 14 Dec 2026 04:30:19 GMT",
+        "substituted_with_forecast": false,
+        "url": "https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Climate/C-B0024-001.json"
+      },
+      "source": "cwa_archive_C-B0024-001",
+      "station_alt_m": null,
+      "station_id": "467280",
+      "station_lat": null,
+      "station_lon": null,
+      "station_name": "後龍",
+      "town": null,
+      "variables": {
+        "air_pressure_hpa": 1012.3,
+        "precipitation_mm": 1.0,
+        "relative_humidity_pct": 96.0,
+        "sunshine_duration_hr": 0.0,
+        "temperature_c": 21.1,
+        "visibility_desc": null,
+        "weather_text": null,
+        "wind_direction_deg": null,
+        "wind_speed_ms": 1.3
+      }
+    },
+    {
+      "acquired_at": "2026-12-15T02:38:39.581218+00:00",
+      "case_id": "VERIFY-CB0024-20261213",
+      "county": null,
+      "data_status": "OBSERVED",
+      "dataset_id": "C-B0024-001",
+      "issue_time": "2026-12-14T12:30:05+08:00",
+      "obs_time": "2026-12-13T22:00:00+08:00",
+      "payload_sha256": "26c4f68f1d0aa9ec9a2f7d44b97df25a37274cd88c806e704db58915c1758d0d",
+      "provenance": {
+        "archive_dataset_id": "C-B0024-001",
+        "archive_sent": "2026-12-14T12:30:05+08:00",
+        "http_status": 200,
+        "last_modified": "Mon, 14 Dec 2026 04:30:19 GMT",
+        "substituted_with_forecast": false,
+        "url": "https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Climate/C-B0024-001.json"
+      },
+      "source": "cwa_archive_C-B0024-001",
+      "station_alt_m": null,
+      "station_id": "467280",
+      "station_lat": null,
+      "station_lon": null,
+      "station_name": "後龍",
+      "town": null,
+      "variables": {
+        "air_pressure_hpa": 1012.7,
+        "precipitation_mm": 0.5,
+        "relative_humidity_pct": 95.0,
+        "sunshine_duration_hr": 0.0,
+        "temperature_c": 20.9,
+        "visibility_desc": null,
+        "weather_text": null,
+        "wind_direction_deg": null,
+        "wind_speed_ms": 2.1
+      }
+    }
+  ],
+  "schema": "dds.weather.wp03_backfill.v1"
+}
