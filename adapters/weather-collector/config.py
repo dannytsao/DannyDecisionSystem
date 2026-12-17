@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 
 DEFAULT_CASE_ID = "DDS-ASTRO-BT-0001"
+DEFAULT_REQUIRED_VARIABLES: Tuple[str, ...] = ("temperature_c", "relative_humidity_pct")
 DEFAULT_WINDOW_START = "2026-12-14T20:00:00+08:00"
 DEFAULT_WINDOW_END = "2026-12-15T05:00:00+08:00"
 

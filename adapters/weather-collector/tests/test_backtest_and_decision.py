@@ -133,7 +133,7 @@ class BacktestAndDecisionTests(unittest.TestCase):
                 "case_id": "BT-TOWN",
                 "station_id": "K2E710",
                 "station_name": "苗改生物防治研究中心",
-                "town": "大湖鄉",
+                "town": "大湖鄉", "geocode": "10005080",
                 "obs_time": "2026-12-14T20:00:00+08:00",
                 "data_status": "OBSERVED",
                 "variables": {"temperature_c": 16.0},
@@ -142,7 +142,7 @@ class BacktestAndDecisionTests(unittest.TestCase):
                 "case_id": "BT-TOWN",
                 "station_id": "C0E610",
                 "station_name": "馬都安",
-                "town": "泰安鄉",
+                "town": "泰安鄉", "geocode": "10005180",
                 "obs_time": "2026-12-14T20:00:00+08:00",
                 "data_status": "OBSERVED",
                 "variables": {"temperature_c": 11.0},
@@ -151,7 +151,7 @@ class BacktestAndDecisionTests(unittest.TestCase):
                 "case_id": "BT-TOWN",
                 "station_id": "467571",
                 "station_name": "新竹",
-                "town": "竹北市",
+                "town": "竹北市", "geocode": "10004010",
                 "obs_time": "2026-12-14T20:00:00+08:00",
                 "data_status": "OBSERVED",
                 "variables": {"temperature_c": 20.0},
@@ -160,7 +160,7 @@ class BacktestAndDecisionTests(unittest.TestCase):
                 "case_id": "BT-TOWN",
                 "station_id": "467280",
                 "station_name": "後龍",
-                "town": None,
+                "town": None, "geocode": "10005030",
                 "obs_time": "2026-12-14T20:00:00+08:00",
                 "data_status": "OBSERVED",
                 "variables": {"temperature_c": 19.0},
@@ -526,7 +526,7 @@ class BacktestAndDecisionTests(unittest.TestCase):
                 "case_id": "BT-ADV-TOWN",
                 "station_id": "K2E710",
                 "station_name": "苗改生物防治研究中心",
-                "town": "泰安鄉",
+                "town": "泰安鄉", "geocode": "10005180",
                 "obs_time": "2026-12-14T20:00:00+08:00",
                 "data_status": "OBSERVED",
                 "variables": {"temperature_c": 5.0},
@@ -536,7 +536,7 @@ class BacktestAndDecisionTests(unittest.TestCase):
                 "case_id": "BT-ADV-TOWN",
                 "station_id": "K2E710",
                 "station_name": "苗改生物防治研究中心",
-                "town": None,
+                "town": None, "geocode": "10005080",
                 "obs_time": "2026-12-14T21:00:00+08:00",
                 "data_status": "OBSERVED",
                 "variables": {"temperature_c": 99.0},
@@ -546,7 +546,7 @@ class BacktestAndDecisionTests(unittest.TestCase):
                 "case_id": "BT-ADV-TOWN",
                 "station_id": "K2E710",
                 "station_name": "苗改生物防治研究中心",
-                "town": "大湖鄉",
+                "town": "大湖鄉", "geocode": "10005080",
                 "obs_time": "2026-12-14T22:00:00+08:00",
                 "data_status": "OBSERVED",
                 "variables": {"temperature_c": 16.0},
@@ -556,7 +556,7 @@ class BacktestAndDecisionTests(unittest.TestCase):
                 "case_id": "BT-ADV-TOWN",
                 "station_id": "C0META",
                 "station_name": "僅有中繼資料測站",
-                "town": None,
+                "town": None, "geocode": "10005080",
                 "obs_time": "2026-12-14T22:00:00+08:00",
                 "data_status": "OBSERVED",
                 "variables": {"temperature_c": 16.0},
@@ -584,8 +584,8 @@ class BacktestAndDecisionTests(unittest.TestCase):
             forecasts=forecasts,
             decisions=[],
             station_metadata={
-                "K2E710": {"town": "大湖鄉"},
-                "C0META": {"town": "大湖鄉"},
+                "K2E710": {"town": "大湖鄉", "geocode": "10005080"},
+                "C0META": {"town": "大湖鄉", "geocode": "10005080"},
             },
         )
         m = report["models"]["cwa_F-D0047-013"]
@@ -603,7 +603,7 @@ class BacktestAndDecisionTests(unittest.TestCase):
         self.assertEqual(
             st["excluded_row_hours"],
             {
-                "2026-12-14T12:00:00+00:00": "conflicting_row_town",
+                "2026-12-14T12:00:00+00:00": "conflicting_row_geocode",
                 "2026-12-14T13:00:00+00:00": "missing_row_town",
             },
         )
@@ -620,7 +620,7 @@ class BacktestAndDecisionTests(unittest.TestCase):
                 {
                     "case_id": "BT-ADV-TOWN",
                     "station_id": "K2E710",
-                    "town": "大湖鄉",
+                    "town": "大湖鄉", "geocode": "10005080",
                     "obs_time": "2026-12-14T20:00:00+08:00",
                     "data_status": "OBSERVED",
                     "variables": {"temperature_c": 16.0},
@@ -628,7 +628,7 @@ class BacktestAndDecisionTests(unittest.TestCase):
                 {
                     "case_id": "BT-ADV-TOWN",
                     "station_id": "K2E710",
-                    "town": "泰安鄉",
+                    "town": "泰安鄉", "geocode": "10005080",
                     "obs_time": "2026-12-14T22:00:00+08:00",
                     "data_status": "OBSERVED",
                     "variables": {"temperature_c": 5.0},
@@ -991,7 +991,7 @@ class BacktestAndDecisionTests(unittest.TestCase):
         self.assertEqual(rep_missing_var["status"], "PARTIAL")
         self.assertFalse(rep_missing_var["pass_gate"]["passed"])
         self.assertIn(
-            "insufficient_paired_variable_hours:ecmwf_ifs025:station:C0E610:C0E610:3/4",
+            "insufficient_paired_variable_hours:ecmwf_ifs025:station:C0E610:C0E610:0/4",
             rep_missing_var["pass_gate"]["failure_reasons"],
         )
 
@@ -1004,6 +1004,7 @@ class BacktestAndDecisionTests(unittest.TestCase):
             observations=obs_full,
             forecasts=fcst_full,
             decisions=[],
+            required_variables=("temperature_c",),
         )
         self.assertEqual(rep_full["status"], "PASS")
         self.assertTrue(rep_full["pass_gate"]["passed"])
@@ -1042,6 +1043,10 @@ class BacktestAndDecisionTests(unittest.TestCase):
         evidence = rep["decision_snapshot_evidence"][0]
         self.assertEqual(evidence["selected_acquired_at"], ["2026-12-14T03:00:00+00:00"])
         self.assertEqual(evidence["rejected_after_decision_count"], 1)
+        self.assertEqual(
+            rep["decision_snapshot_scoring"]["models"]["m"]["by_station"]["C0E610"]["variables"]["temperature_c"]["mae"],
+            1.0,
+        )
 
     def test_conflicting_township_geocode_is_excluded(self) -> None:
         slot = "2026-12-14T20:00:00+08:00"

@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple, Union
 
 from reliability import parse_iso_timestamp, redact_secrets, utc_now_iso
+from config import DEFAULT_REQUIRED_VARIABLES
 from stations import haversine_km
 
 
@@ -377,6 +378,9 @@ def _filter_township_observation_rows(
         o_row = obs_hours[hr]
         row_prov = o_row.get("provenance") if isinstance(o_row.get("provenance"), Mapping) else {}
         row_geocode = _clean_str(o_row.get("geocode")) or _clean_str(row_prov.get("geocode"))
+        if target_geocode and row_geocode is None and meta_geocode is None:
+            excluded_rows[hr] = "missing_authoritative_geocode"
+            continue
         if target_geocode and row_geocode and row_geocode != target_geocode:
             excluded_rows[hr] = "conflicting_row_geocode"
             continue
@@ -596,37 +600,40 @@ def _decision_snapshot_evidence(
     out: List[Dict[str, Any]] = []
     for dec in decisions:
         decided_at = parse_iso_timestamp(dec.get("decided_at"))
-        selected: Dict[str, str] = {}
+        case_id = dec.get("case_id")
+        selected: Dict[str, Any] = {}
         rejected_after = 0
         for row in forecasts:
             at = parse_iso_timestamp(row.get("acquired_at"))
             vt = parse_iso_timestamp(row.get("valid_time"))
-            if at is None or vt is None or at > vt:
+            if row.get("case_id") != case_id or at is None or vt is None or at > vt:
                 continue
             if decided_at is not None and at > decided_at:
                 rejected_after += 1
                 continue
-            key = ":".join(str(row.get(k) or "") for k in ("model", "location_key", "valid_time"))
+            valid_hour = _canonical_hour_utc(row.get("valid_time", "")) or "invalid"
+            key = ":".join((str(row.get("model") or ""), str(row.get("location_key") or ""), valid_hour))
             prev = selected.get(key)
-            if prev is None or at.isoformat() > prev:
-                selected[key] = at.isoformat()
+            if prev is None or at > prev:
+                selected[key] = at
         out.append({
             "decision_id": dec.get("id"),
             "case_id": dec.get("case_id"),
             "decided_at": dec.get("decided_at"),
             "selected_snapshot_count": len(selected),
-            "selected_acquired_at": sorted(selected.values()),
+            "selected_acquired_at": [t.isoformat() for t in sorted(selected.values())],
             "rejected_after_decision_count": rejected_after,
             "rule": "acquired_at <= decided_at and acquired_at <= valid_time",
         })
     return out
 
 
-def compute_variable_metrics(pairs: List[Tuple[float, float]]) -> Dict[str, Any]:
+def compute_variable_metrics(pairs: List[Tuple[float, float]], *, n_expected: int = 0) -> Dict[str, Any]:
     """Compute MAE, bias (forecast - obs), and RMSE from (obs, forecast) pairs; N/A if empty."""
     n = len(pairs)
     if n == 0:
         return {
+            "n_expected": n_expected,
             "n_paired": 0,
             "mae": "N/A",
             "bias": "N/A",
@@ -637,6 +644,7 @@ def compute_variable_metrics(pairs: List[Tuple[float, float]]) -> Dict[str, Any]
     bias = sum(diffs) / n
     rmse = math.sqrt(sum(d * d for d in diffs) / n)
     return {
+        "n_expected": n_expected,
         "n_paired": n,
         "mae": round(mae, 3),
         "bias": round(bias, 3),
@@ -758,7 +766,7 @@ def _compute_station_pair_metrics(
                 hour_pairs.add(v)
         if required_variables and all(v in hour_pairs for v in required_variables):
             paired_hours_with_variables += 1
-    var_metrics = {v: compute_variable_metrics(pairs) for v, pairs in var_pairs.items()}
+    var_metrics = {v: compute_variable_metrics(pairs, n_expected=len(expected_set)) for v, pairs in var_pairs.items()}
     paired_var_samples = sum(m["n_paired"] for m in var_metrics.values())
     return paired_hours, paired_hours_with_variables, var_metrics, paired_var_samples
 
@@ -790,10 +798,7 @@ def run_backtest_report(
     n_expected_hours = len(expected_set)
     source_rows = list(observations) + list(forecasts)
     if required_variables is None:
-        required_var_set = tuple(
-            v for v in PAIRABLE_NUMERIC_VARS
-            if any(v in (r.get("variables") or {}) for r in source_rows)
-        )
+        required_var_set = tuple(DEFAULT_REQUIRED_VARIABLES)
     else:
         required_var_set = tuple(v for v in required_variables if v in PAIRABLE_NUMERIC_VARS)
 
@@ -1137,6 +1142,11 @@ def run_backtest_report(
             matched_stations = loc_summary.get("by_station") or {}
             if not matched_stations:
                 pass_gate_failures.append(f"no_matched_stations:{model_name}:{safe_loc_key}")
+            for required_sid in sorted(expected_station_set):
+                if required_sid not in matched_stations:
+                    pass_gate_failures.append(
+                        f"expected_station_not_matched:{model_name}:{safe_loc_key}:{_sanitize_token(required_sid)}"
+                    )
             for sid, st_entry in sorted(matched_stations.items()):
                 evaluated_station_pairs += 1
                 obs_hrs = st_entry["observed_hours"]
@@ -1201,6 +1211,27 @@ def run_backtest_report(
             "PASS withheld due to partial forecast/observation coverage or missing required paired hours (see pass_gate.failure_reasons)."
         )
 
+    decision_scoring: Dict[str, Any] = {"status": "N/A", "models": {}}
+    decision_times = [parse_iso_timestamp(d.get("decided_at")) for d in decisions]
+    decision_times = [t for t in decision_times if t is not None]
+    if decision_times:
+        cutoff = min(decision_times)
+        pre_decision_forecasts = []
+        for row in forecasts:
+            at = parse_iso_timestamp(row.get("acquired_at")); vt = parse_iso_timestamp(row.get("valid_time"))
+            if at is not None and vt is not None and at <= cutoff and at <= vt:
+                pre_decision_forecasts.append(row)
+        snap = run_backtest_report(
+            case_id=case_id, window_start=window_start, window_end=window_end,
+            expected_hours=expected_hours, observations=observations, forecasts=pre_decision_forecasts, decisions=[],
+            station_metadata=station_metadata, require_pre_event_forecast=require_pre_event_forecast,
+            location_station_map=location_station_map, target_location=target_location,
+            point_pairing_policy=point_pairing_policy, fallback_references=fallback_references,
+            expected_station_ids=expected_station_set, expected_models=expected_model_set,
+            expected_location_keys=expected_location_set, required_variables=required_var_set,
+        )
+        decision_scoring = {"status": snap["status"], "models": snap["models"], "pass_gate": snap["pass_gate"]}
+
     return {
         "schema": "dds.weather.backtest.v1",
         "generated_at": utc_now_iso(),
@@ -1259,5 +1290,6 @@ def run_backtest_report(
         "models": model_summaries,
         "decision_evaluation": decision_eval,
         "decision_snapshot_evidence": _decision_snapshot_evidence(decisions, forecasts),
+        "decision_snapshot_scoring": decision_scoring,
         "accuracy_claim_policy": "No regional agreement or unvalidated accuracy claims are emitted; missing evidence returns explicit N/A.",
     }
