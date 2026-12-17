@@ -45,6 +45,10 @@ PAIRABLE_NUMERIC_VARS = (
     "precipitation_mm",
 )
 
+# The required set is explicit at report time.  When callers do not provide one,
+# the union of variables present in the validated input is used (never a
+# variable that is merely mentioned in a model schema).
+
 # Documented default point-forecast policy for opt-in callers (e.g., app.py / cli.py via config.py).
 # `run_backtest_report()` itself never applies this silently; callers must pass a policy or mapping explicitly.
 DEFAULT_POINT_PAIRING_MAX_DISTANCE_KM = 15.0
@@ -361,7 +365,9 @@ def _filter_township_observation_rows(
     obs_hours: Mapping[str, Mapping[str, Any]],
     *,
     target_town: str,
+    target_geocode: Optional[str],
     meta_town: Optional[str],
+    meta_geocode: Optional[str],
 ) -> Tuple[Dict[str, Mapping[str, Any]], Dict[str, str]]:
     """Enforce CWA township town matching strictly per observation row/hour (fail-closed)."""
     matched_rows: Dict[str, Mapping[str, Any]] = {}
@@ -369,6 +375,14 @@ def _filter_township_observation_rows(
     safe_target_town = _sanitize_token(target_town, allow_cjk_town=True)
     for hr in sorted(obs_hours.keys()):
         o_row = obs_hours[hr]
+        row_prov = o_row.get("provenance") if isinstance(o_row.get("provenance"), Mapping) else {}
+        row_geocode = _clean_str(o_row.get("geocode")) or _clean_str(row_prov.get("geocode"))
+        if target_geocode and row_geocode and row_geocode != target_geocode:
+            excluded_rows[hr] = "conflicting_row_geocode"
+            continue
+        if target_geocode and meta_geocode and meta_geocode != target_geocode:
+            excluded_rows[hr] = "conflicting_station_geocode"
+            continue
         row_town = _clean_str(o_row.get("town"))
         if row_town is None:
             excluded_rows[hr] = "missing_row_town"
@@ -392,6 +406,7 @@ def _resolve_station_spatial_context(
 ) -> Dict[str, Any]:
     """Resolve station metadata, role, distance_km, and elevation_diff_m without inventing values."""
     obs_towns: set[str] = set()
+    obs_geocodes: set[str] = set()
     obs_role: Optional[str] = None
     obs_lat: Optional[float] = None
     obs_lon: Optional[float] = None
@@ -404,6 +419,10 @@ def _resolve_station_spatial_context(
         rt = _clean_str(o_row.get("town"))
         if rt is not None:
             obs_towns.add(rt)
+        row_prov = o_row.get("provenance") if isinstance(o_row.get("provenance"), Mapping) else {}
+        rg = _clean_str(o_row.get("geocode")) or _clean_str(row_prov.get("geocode"))
+        if rg is not None:
+            obs_geocodes.add(rg)
         if obs_role is None:
             obs_role = _clean_str(o_row.get("selection_role"))
         if obs_lat is None:
@@ -414,6 +433,7 @@ def _resolve_station_spatial_context(
             obs_alt = _to_finite_float(o_row.get("station_alt_m"))
 
     meta_town = _clean_str(station_meta.get("town"))
+    meta_geocode = _clean_str(station_meta.get("geocode"))
     unique_obs_town = next(iter(obs_towns)) if len(obs_towns) == 1 else None
     display_town = unique_obs_town if unique_obs_town is not None else (meta_town if not obs_towns else None)
 
@@ -444,6 +464,7 @@ def _resolve_station_spatial_context(
         "station_name": _clean_str(station_meta.get("station_name")) or obs_name,
         "town": display_town,
         "meta_town": meta_town,
+        "meta_geocode": meta_geocode or (next(iter(obs_geocodes)) if len(obs_geocodes) == 1 else None),
         "selection_role": resolved_role,
         "role_conflict": role_conflict,
         "distance_km": distance_km,
@@ -474,7 +495,9 @@ def _evaluate_station_pairing(
         matched_rows, excluded_rows = _filter_township_observation_rows(
             obs_hours,
             target_town=target_town,
+            target_geocode=loc_identity.get("geocode"),
             meta_town=station_ctx["meta_town"],
+            meta_geocode=station_ctx.get("meta_geocode"),
         )
         if not matched_rows:
             unique_reasons = sorted(set(excluded_rows.values()))
@@ -564,6 +587,39 @@ def _pick_latest_pre_valid_forecast(
         return None
     valid_cands.sort(key=lambda item: item[0])
     return valid_cands[-1][1]
+
+
+def _decision_snapshot_evidence(
+    decisions: List[Dict[str, Any]], forecasts: List[Dict[str, Any]]
+) -> List[Dict[str, Any]]:
+    """Record the immutable pre-decision snapshot boundary for each decision."""
+    out: List[Dict[str, Any]] = []
+    for dec in decisions:
+        decided_at = parse_iso_timestamp(dec.get("decided_at"))
+        selected: Dict[str, str] = {}
+        rejected_after = 0
+        for row in forecasts:
+            at = parse_iso_timestamp(row.get("acquired_at"))
+            vt = parse_iso_timestamp(row.get("valid_time"))
+            if at is None or vt is None or at > vt:
+                continue
+            if decided_at is not None and at > decided_at:
+                rejected_after += 1
+                continue
+            key = ":".join(str(row.get(k) or "") for k in ("model", "location_key", "valid_time"))
+            prev = selected.get(key)
+            if prev is None or at.isoformat() > prev:
+                selected[key] = at.isoformat()
+        out.append({
+            "decision_id": dec.get("id"),
+            "case_id": dec.get("case_id"),
+            "decided_at": dec.get("decided_at"),
+            "selected_snapshot_count": len(selected),
+            "selected_acquired_at": sorted(selected.values()),
+            "rejected_after_decision_count": rejected_after,
+            "rule": "acquired_at <= decided_at and acquired_at <= valid_time",
+        })
+    return out
 
 
 def compute_variable_metrics(pairs: List[Tuple[float, float]]) -> Dict[str, Any]:
@@ -678,6 +734,7 @@ def _compute_station_pair_metrics(
     obs_hours: Mapping[str, Mapping[str, Any]],
     selected_fcst: Mapping[str, Mapping[str, Any]],
     expected_set: set[str],
+    required_variables: Tuple[str, ...],
 ) -> Tuple[int, int, Dict[str, Dict[str, Any]], int]:
     var_pairs: Dict[str, List[Tuple[float, float]]] = {v: [] for v in PAIRABLE_NUMERIC_VARS}
     paired_hours = 0
@@ -690,14 +747,16 @@ def _compute_station_pair_metrics(
         paired_hours += 1
         o_vars = o_row.get("variables") or {}
         f_vars = f_row.get("variables") or {}
-        hour_has_var_pair = False
+        hour_pairs: set[str] = set()
         for v in PAIRABLE_NUMERIC_VARS:
             ov = o_vars.get(v)
             fv = f_vars.get(v)
-            if ov is not None and fv is not None:
-                var_pairs[v].append((float(ov), float(fv)))
-                hour_has_var_pair = True
-        if hour_has_var_pair:
+            on = _to_finite_float(ov)
+            fn = _to_finite_float(fv)
+            if on is not None and fn is not None:
+                var_pairs[v].append((on, fn))
+                hour_pairs.add(v)
+        if required_variables and all(v in hour_pairs for v in required_variables):
             paired_hours_with_variables += 1
     var_metrics = {v: compute_variable_metrics(pairs) for v, pairs in var_pairs.items()}
     paired_var_samples = sum(m["n_paired"] for m in var_metrics.values())
@@ -720,11 +779,23 @@ def run_backtest_report(
     target_location: Optional[Any] = None,
     point_pairing_policy: Optional[PointPairingPolicy] = None,
     fallback_references: Optional[Iterable[Union[FallbackStationReference, Mapping[str, Any]]]] = None,
+    expected_station_ids: Optional[Iterable[str]] = None,
+    expected_models: Optional[Iterable[str]] = None,
+    expected_location_keys: Optional[Iterable[str]] = None,
+    required_variables: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
     """Build a reproducible backtest report with strict hybrid location/station pairing."""
     expected_utc = [_canonical_hour_utc(h) for h in expected_hours]
     expected_set = {h for h in expected_utc if h is not None}
     n_expected_hours = len(expected_set)
+    source_rows = list(observations) + list(forecasts)
+    if required_variables is None:
+        required_var_set = tuple(
+            v for v in PAIRABLE_NUMERIC_VARS
+            if any(v in (r.get("variables") or {}) for r in source_rows)
+        )
+    else:
+        required_var_set = tuple(v for v in required_variables if v in PAIRABLE_NUMERIC_VARS)
 
     norm_loc_map: Dict[str, Tuple[str, ...]] = {}
     safe_loc_map_public: Dict[str, List[str]] = {}
@@ -889,6 +960,7 @@ def run_backtest_report(
                     obs_hours=eligible_obs_hours,
                     selected_fcst=selected_fcst,
                     expected_set=expected_set,
+                    required_variables=required_var_set,
                 )
                 total_paired_samples += paired_var_samples
                 s_ctx = station_contexts[sid]
@@ -933,7 +1005,9 @@ def run_backtest_report(
                     fb_obs_hours, fb_excluded_rows = _filter_township_observation_rows(
                         obs_by_station[sid],
                         target_town=loc_identity["town_name"],
+                        target_geocode=loc_identity.get("geocode"),
                         meta_town=station_contexts[sid]["meta_town"],
+                        meta_geocode=station_contexts[sid].get("meta_geocode"),
                     )
                     if not fb_obs_hours:
                         continue
@@ -945,6 +1019,7 @@ def run_backtest_report(
                     obs_hours=fb_obs_hours,
                     selected_fcst=selected_fcst,
                     expected_set=expected_set,
+                    required_variables=required_var_set,
                 )
                 total_fallback_paired_samples += fb_paired_samples
                 fallback_station_ids_global.add(sid)
@@ -1032,8 +1107,24 @@ def run_backtest_report(
         pass_gate_failures.append("empty_expected_window:0_hours")
     if observed_station_hours == 0:
         pass_gate_failures.append("zero_validated_observations")
+    expected_station_set = {str(s) for s in (expected_station_ids or (station_metadata or {}).keys()) if str(s)}
+    expected_model_set = {str(m) for m in (expected_models or model_summaries.keys()) if str(m)}
+    expected_location_set = {
+        sanitize_location_key(str(k)) for k in (expected_location_keys or loc_identities.keys()) if str(k)
+    }
     if not model_summaries:
         pass_gate_failures.append("zero_evaluated_forecast_models")
+
+    for missing_model in sorted(expected_model_set - set(model_summaries)):
+        pass_gate_failures.append(f"missing_expected_model:{_sanitize_token(missing_model)}")
+    observed_station_set = set(obs_by_station)
+    for missing_station in sorted(expected_station_set - observed_station_set):
+        pass_gate_failures.append(f"missing_expected_station:{_sanitize_token(missing_station)}")
+    observed_location_set = {
+        sanitize_location_key(k) for k in loc_identities
+    }
+    for missing_location in sorted(expected_location_set - observed_location_set):
+        pass_gate_failures.append(f"missing_expected_location:{missing_location}")
 
     for model_name, m_summary in sorted(model_summaries.items()):
         for safe_loc_key, loc_summary in sorted((m_summary.get("by_location") or {}).items()):
@@ -1135,6 +1226,12 @@ def run_backtest_report(
             ),
         },
         "require_pre_event_forecast": require_pre_event_forecast,
+        "required_variables": list(required_var_set),
+        "expected_sets": {
+            "stations": sorted(expected_station_set),
+            "models": sorted(expected_model_set),
+            "locations": sorted(expected_location_set),
+        },
         "observed_station_count": len(obs_by_station),
         "observed_station_hours": observed_station_hours,
         "missing_observation_statuses": missing_obs_statuses,
@@ -1161,5 +1258,6 @@ def run_backtest_report(
         "excluded_forecasts": excluded_forecasts,
         "models": model_summaries,
         "decision_evaluation": decision_eval,
+        "decision_snapshot_evidence": _decision_snapshot_evidence(decisions, forecasts),
         "accuracy_claim_policy": "No regional agreement or unvalidated accuracy claims are emitted; missing evidence returns explicit N/A.",
     }
