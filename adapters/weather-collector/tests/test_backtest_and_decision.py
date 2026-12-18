@@ -1221,6 +1221,71 @@ class BacktestAndDecisionTests(unittest.TestCase):
                                   expected_pairings={"m": {"station:S1": ["S1"], "station:S2": ["S2"]}})
         self.assertTrue(rep["pass_gate"]["passed"])
 
+    def test_expected_pairing_and_station_scope_cannot_be_omitted(self) -> None:
+        rep = run_backtest_report(
+            case_id="SCOPE", window_start="2026-12-14T20:00:00+08:00", window_end="2026-12-14T20:00:00+08:00",
+            expected_hours=[], observations=[], forecasts=[], decisions=[], expected_models=["m"],
+            expected_location_keys=["station:S1"],
+        )
+        self.assertFalse(rep["pass_gate"]["passed"])
+        self.assertIn("missing_expected_pairing_scope:all", rep["pass_gate"]["failure_reasons"])
+        self.assertIn("missing_expected_station_set", rep["pass_gate"]["failure_reasons"])
+
+    def test_expected_pairing_must_cover_each_declared_location(self) -> None:
+        slot = "2026-12-14T20:00:00+08:00"
+        obs = [{"case_id": "LOC-SCOPE", "station_id": "S1", "obs_time": slot, "data_status": "OBSERVED",
+                "variables": {"temperature_c": 10.0, "relative_humidity_pct": 80.0}}]
+        fcst = [{"case_id": "LOC-SCOPE", "model": "m", "location_key": "station:S1", "valid_time": slot,
+                 "acquired_at": "2026-12-14T04:00:00+00:00",
+                 "variables": {"temperature_c": 11.0, "relative_humidity_pct": 81.0}}]
+        rep = run_backtest_report(
+            case_id="LOC-SCOPE", window_start=slot, window_end=slot, expected_hours=[slot], observations=obs,
+            forecasts=fcst, decisions=[], expected_models=["m"],
+            expected_location_keys=["station:S1", "station:S2"],
+            expected_pairings={"m": {"station:S1": ["S1"]}},
+        )
+        self.assertFalse(rep["pass_gate"]["passed"])
+        self.assertIn("missing_expected_pairing:m:station:S2", rep["pass_gate"]["failure_reasons"])
+
+    def test_expected_pairing_scope_is_model_specific(self) -> None:
+        slot = "2026-12-14T20:00:00+08:00"
+        observations = [{"case_id": "MODEL-SCOPE", "station_id": sid, "obs_time": slot, "data_status": "OBSERVED",
+                         "variables": {"temperature_c": 10.0, "relative_humidity_pct": 80.0}}
+                        for sid in ("S1", "S2")]
+        forecasts = [{"case_id": "MODEL-SCOPE", "model": "m2", "location_key": f"station:{sid}",
+                      "valid_time": slot, "acquired_at": "2026-12-14T04:00:00+00:00",
+                      "variables": {"temperature_c": 11.0, "relative_humidity_pct": 81.0}}
+                     for sid in ("S1", "S2")]
+        rep = run_backtest_report(
+            case_id="MODEL-SCOPE", window_start=slot, window_end=slot, expected_hours=[slot],
+            observations=observations, forecasts=forecasts, decisions=[], expected_models=["m1", "m2"],
+            expected_location_keys=["station:S1", "station:S2"],
+            expected_pairings={"m1": {"station:S1": ["S1"], "station:S2": ["S2"]},
+                               "m2": {"station:S1": ["S1"], "station:S2": ["S2"]}},
+        )
+        self.assertFalse(rep["pass_gate"]["passed"])
+        self.assertIn("missing_expected_pairing:m1:station:S2", rep["pass_gate"]["failure_reasons"])
+
+    def test_empty_expected_pairing_station_list_fails_closed(self) -> None:
+        rep = run_backtest_report(
+            case_id="EMPTY-STATION-SCOPE", window_start="2026-12-14T20:00:00+08:00",
+            window_end="2026-12-14T20:00:00+08:00", expected_hours=[], observations=[], forecasts=[], decisions=[],
+            expected_models=["m"], expected_location_keys=["station:S1"],
+            expected_pairings={"m": {"station:S1": []}},
+        )
+        self.assertFalse(rep["pass_gate"]["passed"])
+        self.assertIn("missing_expected_pairing_scope:m:station:S1", rep["pass_gate"]["failure_reasons"])
+
+    def test_undeclared_expected_pairing_model_fails_closed(self) -> None:
+        rep = run_backtest_report(
+            case_id="EXTRA-SCOPE", window_start="2026-12-14T20:00:00+08:00",
+            window_end="2026-12-14T20:00:00+08:00", expected_hours=[], observations=[], forecasts=[], decisions=[],
+            expected_models=["m"], expected_location_keys=["station:S1"],
+            expected_pairings={"m": {"station:S1": ["S1"]}, "extra": {"station:S1": ["S1"]}},
+        )
+        self.assertFalse(rep["pass_gate"]["passed"])
+        self.assertIn("unexpected_expected_pairing_model:extra", rep["pass_gate"]["failure_reasons"])
+
     def test_conflicting_township_geocode_is_excluded(self) -> None:
         slot = "2026-12-14T20:00:00+08:00"
         obs = [{"case_id": "GEO", "station_id": "C0E610", "town": "大湖鄉", "geocode": "999",

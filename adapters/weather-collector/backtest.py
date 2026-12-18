@@ -1153,17 +1153,46 @@ def run_backtest_report(
     expected_location_set = {
         sanitize_location_key(str(k)) for k in (expected_location_keys or ()) if str(k)
     }
+    expected_pairing_scopes: Dict[str, Dict[str, Tuple[str, ...]]] = {}
+    for pair_model, pair_locations in (expected_pairings or {}).items():
+        model_key = str(pair_model)
+        scope: Dict[str, Tuple[str, ...]] = {}
+        for pair_location, pair_stations in (pair_locations or {}).items():
+            station_values = (pair_stations,) if isinstance(pair_stations, str) else (pair_stations or ())
+            scope[sanitize_location_key(str(pair_location))] = tuple(str(s) for s in station_values if str(s))
+        expected_pairing_scopes[model_key] = scope
     if expected_models is None or not expected_model_set:
         pass_gate_failures.append("missing_expected_model_set")
     if expected_location_keys is None or not expected_location_set:
         pass_gate_failures.append("missing_expected_location_set")
-    for pair_model, pair_locations in (expected_pairings or {}).items():
+    if not expected_pairing_scopes and not expected_station_set:
+        pass_gate_failures.append("missing_expected_pairing_scope:all")
+        pass_gate_failures.append("missing_expected_station_set")
+    declared_pair_models = set(expected_pairing_scopes)
+    declared_pair_locations = {location for scope in expected_pairing_scopes.values() for location in scope}
+    for expected_model in sorted(expected_model_set - declared_pair_models):
+        missing_locations = sorted(expected_location_set - declared_pair_locations)
+        if missing_locations:
+            for missing_location in missing_locations:
+                pass_gate_failures.append(f"missing_expected_pairing:{_sanitize_token(expected_model)}:{missing_location}")
+        else:
+            pass_gate_failures.append(f"missing_expected_pairing:{_sanitize_token(expected_model)}:all")
+    for expected_location in sorted(expected_location_set - declared_pair_locations):
+        for expected_model in sorted(expected_model_set):
+            pass_gate_failures.append(f"missing_expected_pairing:{_sanitize_token(expected_model)}:{expected_location}")
+    for unexpected_model in sorted(declared_pair_models - expected_model_set):
+        pass_gate_failures.append(f"unexpected_expected_pairing_model:{_sanitize_token(unexpected_model)}")
+    for pair_model, pair_locations in sorted(expected_pairing_scopes.items()):
+        for pair_location in sorted(set(pair_locations) - expected_location_set):
+            pass_gate_failures.append(
+                f"unexpected_expected_pairing_location:{_sanitize_token(pair_model)}:{pair_location}"
+            )
         if not pair_locations:
             pass_gate_failures.append(f"missing_expected_pairing_scope:{_sanitize_token(pair_model)}")
         for pair_location, pair_stations in pair_locations.items():
-            if not tuple(pair_stations):
+            if not pair_stations:
                 pass_gate_failures.append(
-                    f"missing_expected_pairing_scope:{_sanitize_token(pair_model)}:{sanitize_location_key(str(pair_location))}"
+                    f"missing_expected_pairing_scope:{_sanitize_token(pair_model)}:{pair_location}"
                 )
     if not model_summaries:
         pass_gate_failures.append("zero_evaluated_forecast_models")
@@ -1179,6 +1208,13 @@ def run_backtest_report(
     for missing_location in sorted(expected_location_set - observed_location_set):
         pass_gate_failures.append(f"missing_expected_location:{missing_location}")
 
+    for pair_model, pair_locations in sorted(expected_pairing_scopes.items()):
+        model_summary = model_summaries.get(pair_model) or {}
+        model_locations = model_summary.get("by_location") or {}
+        for pair_location in sorted(pair_locations):
+            if pair_location not in model_locations:
+                pass_gate_failures.append(f"missing_expected_pairing:{_sanitize_token(pair_model)}:{pair_location}")
+
     for model_name, m_summary in sorted(model_summaries.items()):
         for safe_loc_key, loc_summary in sorted((m_summary.get("by_location") or {}).items()):
             evaluated_model_locations += 1
@@ -1190,7 +1226,7 @@ def run_backtest_report(
             matched_stations = loc_summary.get("by_station") or {}
             if not matched_stations:
                 pass_gate_failures.append(f"no_matched_stations:{model_name}:{safe_loc_key}")
-            pair_required = set((expected_pairings or {}).get(model_name, {}).get(safe_loc_key, ()))
+            pair_required = set(expected_pairing_scopes.get(model_name, {}).get(safe_loc_key, ()))
             required_for_scope = pair_required or expected_station_set
             for required_sid in sorted(required_for_scope):
                 if required_sid not in matched_stations:
