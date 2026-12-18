@@ -1079,9 +1079,10 @@ class BacktestAndDecisionTests(unittest.TestCase):
         rep = run_backtest_report(case_id="EXP", window_start=slot, window_end=slot,
                                   expected_hours=[slot], observations=obs, forecasts=forecasts,
                                   decisions=[{"id": 1, "case_id": "EXP", "decided_at": "2026-12-14T04:00:00+00:00", "decision": "GO"}],
-                                  expected_station_ids=["C0E610", "MISSING"])
+                                  expected_station_ids=[], expected_models=["m"], expected_location_keys=["station:C0E610"],
+                                  expected_pairings={"m": {"station:C0E610": ["C0E610", "MISSING"]}})
         self.assertFalse(rep["pass_gate"]["passed"])
-        self.assertIn("missing_expected_station:MISSING", rep["pass_gate"]["failure_reasons"])
+        self.assertIn("expected_station_not_matched:m:station:C0E610:MISSING", rep["pass_gate"]["failure_reasons"])
         evidence = rep["decision_snapshot_evidence"][0]
         self.assertEqual(evidence["selected_acquired_at"], ["2026-12-14T03:00:00+00:00"])
         self.assertEqual(evidence["rejected_after_decision_count"], 1)
@@ -1104,6 +1105,19 @@ class BacktestAndDecisionTests(unittest.TestCase):
         self.assertIn("missing_expected_model:missing-model", rep["pass_gate"]["failure_reasons"])
         self.assertIn("missing_expected_location:station:missing", rep["pass_gate"]["failure_reasons"])
 
+    def test_omitted_expected_sets_fail_closed_even_with_complete_rows(self) -> None:
+        slot = "2026-12-14T20:00:00+08:00"
+        obs = [{"case_id": "OMIT", "station_id": "S1", "obs_time": slot, "data_status": "OBSERVED",
+                "variables": {"temperature_c": 10.0, "relative_humidity_pct": 80.0}}]
+        fcst = [{"case_id": "OMIT", "model": "m", "location_key": "station:S1", "valid_time": slot,
+                 "acquired_at": "2026-12-14T04:00:00+00:00",
+                 "variables": {"temperature_c": 11.0, "relative_humidity_pct": 81.0}}]
+        rep = run_backtest_report(case_id="OMIT", window_start=slot, window_end=slot, expected_hours=[slot],
+                                  observations=obs, forecasts=fcst, decisions=[])
+        self.assertFalse(rep["pass_gate"]["passed"])
+        self.assertIn("missing_expected_model_set", rep["pass_gate"]["failure_reasons"])
+        self.assertIn("missing_expected_location_set", rep["pass_gate"]["failure_reasons"])
+
     def test_multiple_decisions_have_independent_snapshot_cutoffs(self) -> None:
         slot = "2026-12-14T20:00:00+08:00"
         obs = [{"case_id": "MULTI", "station_id": "S1", "obs_time": slot, "data_status": "OBSERVED",
@@ -1112,7 +1126,8 @@ class BacktestAndDecisionTests(unittest.TestCase):
                       "acquired_at": at, "variables": {"temperature_c": temp, "relative_humidity_pct": 80.0}}
                      for at, temp in (("2026-12-14T03:00:00+00:00", 11.0), ("2026-12-14T05:00:00+00:00", 12.0))]
         decisions = [{"id": 1, "case_id": "MULTI", "decided_at": "2026-12-14T04:00:00+00:00", "decision": "GO"},
-                     {"id": 2, "case_id": "MULTI", "decided_at": "2026-12-14T06:00:00+00:00", "decision": "GO"}]
+                     {"id": 2, "case_id": "MULTI", "decided_at": "2026-12-14T06:00:00+00:00", "decision": "GO"},
+                     {"id": 3, "case_id": "OTHER", "decided_at": "2026-12-14T06:00:00+00:00", "decision": "GO"}]
         rep = run_backtest_report(case_id="MULTI", window_start=slot, window_end=slot, expected_hours=[slot],
                                   observations=obs, forecasts=forecasts, decisions=decisions)
         self.assertEqual(sorted(rep["decision_snapshot_scoring"]["by_decision"]), ["1", "2"])

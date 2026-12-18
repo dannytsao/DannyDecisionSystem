@@ -93,6 +93,19 @@
         "policy_version": "dds.weather.guarded.v1",
         "record_type": "retrospective",
         "retrospective": true
+      },
+      {
+        "case_id": "DDS-ASTRO-BT-0001",
+        "content_hash": "0612e91a2f64d1ae7e3bdbe197d618c01cb8de70959f4186bbc9b55e0d52e6ac",
+        "content_hash_valid": true,
+        "decided_at": "2026-12-18T06:25:18.269969+00:00",
+        "decision_id": 8,
+        "evaluation": "RETROSPECTIVE_ORIGINAL_UNAVAILABLE",
+        "ground_truth": "UNKNOWN",
+        "original_decision": "HOLD-DATA",
+        "policy_version": "dds.weather.guarded.v1",
+        "record_type": "retrospective",
+        "retrospective": true
       }
     ],
     "evaluated_decisions": 0,
@@ -100,8 +113,8 @@
     "hits": "N/A",
     "hold_data_count": 0,
     "misses": "N/A",
-    "total_preserved_decisions": 7,
-    "unverified_count": 7
+    "total_preserved_decisions": 8,
+    "unverified_count": 8
   },
   "decision_snapshot_evidence": [
     {
@@ -109,7 +122,7 @@
       "decided_at": "2026-12-17T11:21:31.387247+00:00",
       "decision_id": 1,
       "invalid_decided_at": false,
-      "rejected_after_decision_count": 2008,
+      "rejected_after_decision_count": 2314,
       "rule": "acquired_at <= decided_at and acquired_at <= valid_time",
       "selected_acquired_at": [],
       "selected_snapshot_count": 0
@@ -119,7 +132,7 @@
       "decided_at": "2026-12-17T11:23:23.259937+00:00",
       "decision_id": 2,
       "invalid_decided_at": false,
-      "rejected_after_decision_count": 1712,
+      "rejected_after_decision_count": 2018,
       "rule": "acquired_at <= decided_at and acquired_at <= valid_time",
       "selected_acquired_at": [],
       "selected_snapshot_count": 0
@@ -129,7 +142,7 @@
       "decided_at": "2026-12-18T01:01:07.342826+00:00",
       "decision_id": 3,
       "invalid_decided_at": false,
-      "rejected_after_decision_count": 1344,
+      "rejected_after_decision_count": 1650,
       "rule": "acquired_at <= decided_at and acquired_at <= valid_time",
       "selected_acquired_at": [],
       "selected_snapshot_count": 0
@@ -139,7 +152,7 @@
       "decided_at": "2026-12-18T04:06:21.341800+00:00",
       "decision_id": 4,
       "invalid_decided_at": false,
-      "rejected_after_decision_count": 979,
+      "rejected_after_decision_count": 1285,
       "rule": "acquired_at <= decided_at and acquired_at <= valid_time",
       "selected_acquired_at": [],
       "selected_snapshot_count": 0
@@ -149,7 +162,7 @@
       "decided_at": "2026-12-18T04:07:32.993317+00:00",
       "decision_id": 5,
       "invalid_decided_at": false,
-      "rejected_after_decision_count": 669,
+      "rejected_after_decision_count": 975,
       "rule": "acquired_at <= decided_at and acquired_at <= valid_time",
       "selected_acquired_at": [],
       "selected_snapshot_count": 0
@@ -159,7 +172,7 @@
       "decided_at": "2026-12-18T04:09:50.126756+00:00",
       "decision_id": 6,
       "invalid_decided_at": false,
-      "rejected_after_decision_count": 359,
+      "rejected_after_decision_count": 665,
       "rule": "acquired_at <= decided_at and acquired_at <= valid_time",
       "selected_acquired_at": [],
       "selected_snapshot_count": 0
@@ -168,6 +181,16 @@
       "case_id": "DDS-ASTRO-BT-0001",
       "decided_at": "2026-12-18T06:23:00.849347+00:00",
       "decision_id": 7,
+      "invalid_decided_at": false,
+      "rejected_after_decision_count": 306,
+      "rule": "acquired_at <= decided_at and acquired_at <= valid_time",
+      "selected_acquired_at": [],
+      "selected_snapshot_count": 0
+    },
+    {
+      "case_id": "DDS-ASTRO-BT-0001",
+      "decided_at": "2026-12-18T06:25:18.269969+00:00",
+      "decision_id": 8,
       "invalid_decided_at": false,
       "rejected_after_decision_count": 0,
       "rule": "acquired_at <= decided_at and acquired_at <= valid_time",
@@ -365,6 +388,33 @@
         },
         "record_type": "retrospective_scoring",
         "status": "PARTIAL"
+      },
+      "8": {
+        "cutoff_decided_at": "2026-12-18T06:25:18.269969+00:00",
+        "decision_id": 8,
+        "invalid_decided_at": false,
+        "models": {},
+        "original_content_hash": "0612e91a2f64d1ae7e3bdbe197d618c01cb8de70959f4186bbc9b55e0d52e6ac",
+        "pass_gate": {
+          "evaluated_model_location_count": 0,
+          "evaluated_station_pair_count": 0,
+          "failure_reasons": [
+            "zero_evaluated_forecast_models",
+            "missing_expected_model:cwa_F-D0047-013",
+            "missing_expected_model:ecmwf_ifs025",
+            "missing_expected_model:gfs_seamless",
+            "missing_expected_location:case:DDS-ASTRO-BT-0001:elev_750m",
+            "missing_expected_location:township:10005080:大湖鄉"
+          ],
+          "full_coverage_station_pair_count": 0,
+          "min_required_coverage_pct": 100.0,
+          "passed": false,
+          "policy": "PASS requires 100% pre-event forecast coverage and 100% paired observation/variable-hour coverage (observed_hours == paired_hours == paired_hours_with_variables == expected_hours > 0) for every evaluated model/location and matched precision station; partial coverage or missing required paired hours withholds PASS and emits PARTIAL with explicit failure_reasons.",
+          "required_paired_hours_per_station": 10,
+          "status": "PARTIAL"
+        },
+        "record_type": "retrospective_scoring",
+        "status": "PARTIAL"
       }
     },
     "status": "PARTIAL"
@@ -410,7 +460,7 @@
     "promotion_policy": "Fallback reference stations are strictly opt-in diagnostic references; never merged into validated precision-station metrics, never promote status to PASS, and never eligible for WP-08 calibration.",
     "reference_types_used": []
   },
-  "generated_at": "2026-12-18T06:23:08.623891+00:00",
+  "generated_at": "2026-12-18T06:25:24.724429+00:00",
   "missing_evidence_reasons": [
     "Zero pre-event forecast snapshots persisted before valid_time (ephemeral pilot cache lost pre-event snapshots prior to WP-04).",
     "PASS withheld due to partial forecast/observation coverage or missing required paired hours (see pass_gate.failure_reasons)."

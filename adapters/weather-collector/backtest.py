@@ -594,12 +594,14 @@ def _pick_latest_pre_valid_forecast(
 
 
 def _decision_snapshot_evidence(
-    decisions: List[Dict[str, Any]], forecasts: List[Dict[str, Any]], expected_set: set[str]
+    decisions: List[Dict[str, Any]], forecasts: List[Dict[str, Any]], expected_set: set[str], case_id: str
 ) -> List[Dict[str, Any]]:
     """Record the immutable pre-decision snapshot boundary for each decision."""
     out: List[Dict[str, Any]] = []
     seen_ids: set[Any] = set()
     for dec in decisions:
+        if dec.get("case_id") != case_id:
+            continue
         decided_at = parse_iso_timestamp(dec.get("decided_at"))
         case_id = dec.get("case_id")
         selected: Dict[str, Any] = {}
@@ -1257,6 +1259,8 @@ def run_backtest_report(
 
     decision_scoring: Dict[str, Any] = {"status": "N/A", "by_decision": {}}
     for decision in decisions:
+        if decision.get("case_id") != case_id:
+            continue
         cutoff = parse_iso_timestamp(decision.get("decided_at"))
         if cutoff is None or decision.get("id") is None:
             decision_scoring["by_decision"][str(decision.get("id"))] = {
@@ -1353,7 +1357,7 @@ def run_backtest_report(
         "excluded_forecasts": excluded_forecasts,
         "models": model_summaries,
         "decision_evaluation": decision_eval,
-        "decision_snapshot_evidence": _decision_snapshot_evidence(decisions, forecasts, expected_set),
+        "decision_snapshot_evidence": _decision_snapshot_evidence(decisions, forecasts, expected_set, case_id),
         "decision_snapshot_scoring": decision_scoring,
         "accuracy_claim_policy": "No regional agreement or unvalidated accuracy claims are emitted; missing evidence returns explicit N/A.",
     }
