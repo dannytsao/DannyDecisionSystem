@@ -964,7 +964,7 @@ class BacktestAndDecisionTests(unittest.TestCase):
                 "station_id": "C0E610",
                 "obs_time": slot,
                 "data_status": "OBSERVED",
-                "variables": {"temperature_c": 14.0} if idx < 3 else {},
+                "variables": {"temperature_c": 14.0, "relative_humidity_pct": 80.0} if idx < 3 else {},
             }
             for idx, slot in enumerate(slots)
         ]
@@ -975,7 +975,7 @@ class BacktestAndDecisionTests(unittest.TestCase):
                 "location_key": "station:C0E610",
                 "valid_time": slot,
                 "acquired_at": "2026-12-14T04:00:00+00:00",
-                "variables": {"temperature_c": 14.5},
+                "variables": {"temperature_c": 14.5, "relative_humidity_pct": 81.0},
             }
             for slot in slots
         ]
@@ -991,7 +991,7 @@ class BacktestAndDecisionTests(unittest.TestCase):
         self.assertEqual(rep_missing_var["status"], "PARTIAL")
         self.assertFalse(rep_missing_var["pass_gate"]["passed"])
         self.assertIn(
-            "insufficient_paired_variable_hours:ecmwf_ifs025:station:C0E610:C0E610:0/4",
+            "insufficient_paired_variable_hours:ecmwf_ifs025:station:C0E610:C0E610:3/4",
             rep_missing_var["pass_gate"]["failure_reasons"],
         )
 
@@ -1005,6 +1005,8 @@ class BacktestAndDecisionTests(unittest.TestCase):
             forecasts=fcst_full,
             decisions=[],
             required_variables=("temperature_c",),
+            expected_models=["ecmwf_ifs025"], expected_location_keys=["station:C0E610"],
+            expected_pairings={"ecmwf_ifs025": {"station:C0E610": ["C0E610"]}},
         )
         self.assertEqual(rep_full["status"], "PASS")
         self.assertTrue(rep_full["pass_gate"]["passed"])
@@ -1045,7 +1047,8 @@ class BacktestAndDecisionTests(unittest.TestCase):
                  "acquired_at": "2026-12-14T04:00:00+00:00",
                  "variables": {"temperature_c": 11.0, "relative_humidity_pct": 81.0}}]
         rep = run_backtest_report(case_id="DUAL", window_start=slot, window_end=slot, expected_hours=[slot],
-                                  observations=obs, forecasts=fcst, decisions=[])
+                                  observations=obs, forecasts=fcst, decisions=[], expected_models=["m"],
+                                  expected_location_keys=["station:S1"], expected_pairings={"m": {"station:S1": ["S1"]}})
         self.assertTrue(rep["pass_gate"]["passed"])
         self.assertEqual(rep["required_variables"], ["temperature_c", "relative_humidity_pct"])
 
@@ -1101,6 +1104,28 @@ class BacktestAndDecisionTests(unittest.TestCase):
         self.assertEqual(sorted(rep["decision_snapshot_scoring"]["by_decision"]), ["1", "2"])
         self.assertEqual(rep["decision_snapshot_scoring"]["by_decision"]["1"]["cutoff_decided_at"], decisions[0]["decided_at"])
         self.assertEqual(rep["decision_snapshot_scoring"]["by_decision"]["2"]["cutoff_decided_at"], decisions[1]["decided_at"])
+
+    def test_invalid_decision_timestamp_is_explicitly_blocked(self) -> None:
+        rep = run_backtest_report(case_id="BAD-TIME", window_start="2026-12-14T20:00:00+08:00",
+                                  window_end="2026-12-14T20:00:00+08:00", expected_hours=[], observations=[],
+                                  forecasts=[], decisions=[{"id": 7, "case_id": "BAD-TIME", "decided_at": "not-a-time"}])
+        self.assertEqual(rep["decision_snapshot_scoring"]["status"], "PARTIAL")
+        self.assertEqual(rep["decision_snapshot_scoring"]["by_decision"]["7"]["status"], "INVALID_DECISION_TIMESTAMP")
+
+    def test_disjoint_model_location_station_pairings_can_pass(self) -> None:
+        slots = ["2026-12-14T20:00:00+08:00"]
+        observations = [{"case_id": "DISJOINT", "station_id": sid, "obs_time": slots[0],
+                         "data_status": "OBSERVED", "variables": {"temperature_c": 10.0, "relative_humidity_pct": 80.0}}
+                        for sid in ("S1", "S2")]
+        forecasts = [{"case_id": "DISJOINT", "model": "m", "location_key": f"station:{sid}",
+                      "valid_time": slots[0], "acquired_at": "2026-12-14T04:00:00+00:00",
+                      "variables": {"temperature_c": 11.0, "relative_humidity_pct": 81.0}}
+                     for sid in ("S1", "S2")]
+        rep = run_backtest_report(case_id="DISJOINT", window_start=slots[0], window_end=slots[0], expected_hours=slots,
+                                  observations=observations, forecasts=forecasts, decisions=[],
+                                  expected_models=["m"], expected_location_keys=["station:S1", "station:S2"],
+                                  expected_pairings={"m": {"station:S1": ["S1"], "station:S2": ["S2"]}})
+        self.assertTrue(rep["pass_gate"]["passed"])
 
     def test_conflicting_township_geocode_is_excluded(self) -> None:
         slot = "2026-12-14T20:00:00+08:00"

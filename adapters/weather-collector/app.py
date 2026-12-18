@@ -547,6 +547,17 @@ class WeatherCollectorService:
             max_abs_elevation_diff_m=self.config.pairing_max_elevation_diff_m,
             allowed_station_roles=self.config.pairing_allowed_station_roles,
         )
+        expected_locations = expected_location_keys_for_target(self.config.target, self.config.pairing_location_station_map)
+        expected_pairings = {
+            model: {
+                loc: tuple(
+                    sid for sid, meta in station_meta_map.items()
+                    if not loc.startswith("township:") or meta.get("town") == self.config.target.town
+                )
+                for loc in expected_locations
+            }
+            for model in DEFAULT_EXPECTED_MODELS
+        }
         return run_backtest_report(
             case_id=self.config.target.case_id,
             window_start=self.config.window_start,
@@ -560,9 +571,10 @@ class WeatherCollectorService:
             target_location=self.config.target,
             point_pairing_policy=point_policy,
             required_variables=DEFAULT_REQUIRED_VARIABLES,
-            expected_station_ids=station_meta_map.keys(),
+            expected_station_ids=(),
             expected_models=DEFAULT_EXPECTED_MODELS,
-            expected_location_keys=expected_location_keys_for_target(self.config.target, self.config.pairing_location_station_map),
+            expected_location_keys=expected_locations,
+            expected_pairings=expected_pairings,
         )
 
 

@@ -594,7 +594,7 @@ def _pick_latest_pre_valid_forecast(
 
 
 def _decision_snapshot_evidence(
-    decisions: List[Dict[str, Any]], forecasts: List[Dict[str, Any]]
+    decisions: List[Dict[str, Any]], forecasts: List[Dict[str, Any]], expected_set: set[str]
 ) -> List[Dict[str, Any]]:
     """Record the immutable pre-decision snapshot boundary for each decision."""
     out: List[Dict[str, Any]] = []
@@ -612,6 +612,8 @@ def _decision_snapshot_evidence(
                 rejected_after += 1
                 continue
             valid_hour = _canonical_hour_utc(row.get("valid_time", "")) or "invalid"
+            if valid_hour not in expected_set:
+                continue
             key = ":".join((str(row.get("model") or ""), str(row.get("location_key") or ""), valid_hour))
             prev = selected.get(key)
             if prev is None or at > prev:
@@ -620,6 +622,7 @@ def _decision_snapshot_evidence(
             "decision_id": dec.get("id"),
             "case_id": dec.get("case_id"),
             "decided_at": dec.get("decided_at"),
+            "invalid_decided_at": decided_at is None,
             "selected_snapshot_count": len(selected),
             "selected_acquired_at": [t.isoformat() for t in sorted(selected.values())],
             "rejected_after_decision_count": rejected_after,
@@ -697,6 +700,9 @@ def evaluate_decision_outcomes(
                 "case_id": case_id,
                 "decided_at": dec.get("decided_at"),
                 "policy_version": dec.get("policy_version"),
+                "content_hash": dec.get("content_hash"),
+                "record_type": "original_immutable",
+                "retrospective": False,
                 "original_decision": verdict,
                 "ground_truth": truth,
                 "evaluation": outcome_label,
@@ -790,6 +796,7 @@ def run_backtest_report(
     expected_station_ids: Optional[Iterable[str]] = None,
     expected_models: Optional[Iterable[str]] = None,
     expected_location_keys: Optional[Iterable[str]] = None,
+    expected_pairings: Optional[Mapping[str, Mapping[str, Iterable[str]]]] = None,
     required_variables: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
     """Build a reproducible backtest report with strict hybrid location/station pairing."""
@@ -1111,11 +1118,15 @@ def run_backtest_report(
         pass_gate_failures.append("empty_expected_window:0_hours")
     if observed_station_hours == 0:
         pass_gate_failures.append("zero_validated_observations")
-    expected_station_set = {str(s) for s in (expected_station_ids or (station_metadata or {}).keys()) if str(s)}
+    expected_station_set = {str(s) for s in (expected_station_ids or ()) if str(s)}
     expected_model_set = {str(m) for m in (expected_models or ()) if str(m)}
     expected_location_set = {
         sanitize_location_key(str(k)) for k in (expected_location_keys or ()) if str(k)
     }
+    if expected_models is None or not expected_model_set:
+        pass_gate_failures.append("missing_expected_model_set")
+    if expected_location_keys is None or not expected_location_set:
+        pass_gate_failures.append("missing_expected_location_set")
     if not model_summaries:
         pass_gate_failures.append("zero_evaluated_forecast_models")
 
@@ -1141,7 +1152,9 @@ def run_backtest_report(
             matched_stations = loc_summary.get("by_station") or {}
             if not matched_stations:
                 pass_gate_failures.append(f"no_matched_stations:{model_name}:{safe_loc_key}")
-            for required_sid in sorted(expected_station_set):
+            pair_required = set((expected_pairings or {}).get(model_name, {}).get(safe_loc_key, ()))
+            required_for_scope = pair_required or expected_station_set
+            for required_sid in sorted(required_for_scope):
                 if required_sid not in matched_stations:
                     pass_gate_failures.append(
                         f"expected_station_not_matched:{model_name}:{safe_loc_key}:{_sanitize_token(required_sid)}"
@@ -1214,6 +1227,10 @@ def run_backtest_report(
     for decision in decisions:
         cutoff = parse_iso_timestamp(decision.get("decided_at"))
         if cutoff is None:
+            decision_scoring["by_decision"][str(decision.get("id"))] = {
+                "decision_id": decision.get("id"), "cutoff_decided_at": decision.get("decided_at"),
+                "invalid_decided_at": True, "status": "INVALID_DECISION_TIMESTAMP", "models": {},
+            }
             continue
         pre_decision_forecasts = []
         for row in forecasts:
@@ -1228,11 +1245,18 @@ def run_backtest_report(
             point_pairing_policy=point_pairing_policy, fallback_references=fallback_references,
             expected_station_ids=expected_station_set, expected_models=expected_model_set,
             expected_location_keys=expected_location_set, required_variables=required_var_set,
+            expected_pairings=expected_pairings,
         )
         decision_scoring["by_decision"][str(decision.get("id"))] = {
             "decision_id": decision.get("id"), "cutoff_decided_at": decision.get("decided_at"),
-            "status": snap["status"], "models": snap["models"], "pass_gate": snap["pass_gate"],
+            "original_content_hash": decision.get("content_hash"), "record_type": "retrospective_scoring",
+            "invalid_decided_at": False, "status": snap["status"], "models": snap["models"], "pass_gate": snap["pass_gate"],
         }
+    if decisions:
+        decision_scoring["status"] = "PARTIAL" if any(
+            item.get("invalid_decided_at") or item.get("status") != "PASS"
+            for item in decision_scoring["by_decision"].values()
+        ) else "PASS"
 
     return {
         "schema": "dds.weather.backtest.v1",
@@ -1264,6 +1288,11 @@ def run_backtest_report(
             "stations": sorted(expected_station_set),
             "models": sorted(expected_model_set),
             "locations": sorted(expected_location_set),
+            "pairings": {
+                str(model): {sanitize_location_key(str(loc)): sorted(str(s) for s in stations)
+                             for loc, stations in locations.items()}
+                for model, locations in (expected_pairings or {}).items()
+            },
         },
         "observed_station_count": len(obs_by_station),
         "observed_station_hours": observed_station_hours,
@@ -1291,7 +1320,7 @@ def run_backtest_report(
         "excluded_forecasts": excluded_forecasts,
         "models": model_summaries,
         "decision_evaluation": decision_eval,
-        "decision_snapshot_evidence": _decision_snapshot_evidence(decisions, forecasts),
+        "decision_snapshot_evidence": _decision_snapshot_evidence(decisions, forecasts, expected_set),
         "decision_snapshot_scoring": decision_scoring,
         "accuracy_claim_policy": "No regional agreement or unvalidated accuracy claims are emitted; missing evidence returns explicit N/A.",
     }

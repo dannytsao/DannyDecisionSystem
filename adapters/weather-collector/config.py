@@ -24,6 +24,8 @@ def expected_location_keys_for_target(target: "TargetLocation", location_map: Op
     """Return the configured forecast identities, never identities discovered from collected rows."""
     keys = set((location_map or {}).keys())
     keys.add(f"case:{target.case_id}:elev_{round(target.elevation_m)}m")
+    if target.town == DEFAULT_TOWN:
+        keys.add("township:10005080:大湖鄉")
     return tuple(sorted(keys))
 DEFAULT_WINDOW_START = "2026-12-14T20:00:00+08:00"
 DEFAULT_WINDOW_END = "2026-12-15T05:00:00+08:00"

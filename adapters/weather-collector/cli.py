@@ -190,6 +190,15 @@ def run_live_evidence_capture(evidence_dir: Path, *, include_auto_archive: bool 
         max_abs_elevation_diff_m=cfg.pairing_max_elevation_diff_m,
         allowed_station_roles=cfg.pairing_allowed_station_roles,
     )
+    expected_locations = expected_location_keys_for_target(cfg.target, cfg.pairing_location_station_map)
+    expected_pairings = {
+        model: {
+            loc: tuple(sid for sid, meta in station_meta_map.items()
+                       if not loc.startswith("township:") or meta.get("town") == cfg.target.town)
+            for loc in expected_locations
+        }
+        for model in DEFAULT_EXPECTED_MODELS
+    }
     bt0001_report = run_backtest_report(
         case_id=cfg.target.case_id,
         window_start=cfg.window_start,
@@ -203,9 +212,10 @@ def run_live_evidence_capture(evidence_dir: Path, *, include_auto_archive: bool 
         target_location=cfg.target,
         point_pairing_policy=point_policy,
         required_variables=DEFAULT_REQUIRED_VARIABLES,
-        expected_station_ids=station_meta_map.keys(),
+        expected_station_ids=(),
         expected_models=DEFAULT_EXPECTED_MODELS,
-        expected_location_keys=expected_location_keys_for_target(cfg.target, cfg.pairing_location_station_map),
+        expected_location_keys=expected_locations,
+        expected_pairings=expected_pairings,
     )
     _write_json(evidence_dir / "wp07_bt0001_report.json", bt0001_report)
 
