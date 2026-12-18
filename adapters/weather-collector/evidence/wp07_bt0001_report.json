@@ -5,114 +5,10 @@
     "decision_records": [
       {
         "case_id": "DDS-ASTRO-BT-0001",
-        "content_hash": "1dc508d2db067c1afb24eba8d00660b62b7553e6fd7b82d02fc0ffcbdd54450f",
+        "content_hash": "772a0dc19a50c1af2f4f6f5c443b74549442ef4af743fe8158ebed606d8fc541",
         "content_hash_valid": true,
-        "decided_at": "2026-12-17T11:21:31.387247+00:00",
+        "decided_at": "2026-12-18T08:08:29.552941+00:00",
         "decision_id": 1,
-        "evaluation": "RETROSPECTIVE_ORIGINAL_UNAVAILABLE",
-        "ground_truth": "UNKNOWN",
-        "original_decision": "HOLD-DATA",
-        "policy_version": "dds.weather.guarded.v1",
-        "record_type": "retrospective",
-        "retrospective": true
-      },
-      {
-        "case_id": "DDS-ASTRO-BT-0001",
-        "content_hash": "ac7c45f893ea676e4aa78ac41a07fa7cfb3176c42f8914ff6234c822d36e49d4",
-        "content_hash_valid": true,
-        "decided_at": "2026-12-17T11:23:23.259937+00:00",
-        "decision_id": 2,
-        "evaluation": "RETROSPECTIVE_ORIGINAL_UNAVAILABLE",
-        "ground_truth": "UNKNOWN",
-        "original_decision": "HOLD-DATA",
-        "policy_version": "dds.weather.guarded.v1",
-        "record_type": "retrospective",
-        "retrospective": true
-      },
-      {
-        "case_id": "DDS-ASTRO-BT-0001",
-        "content_hash": "f00dc3ea1b836d483ad749f6e314af9990a4e6ab8bb03dd86379bae3308c0b43",
-        "content_hash_valid": true,
-        "decided_at": "2026-12-18T01:01:07.342826+00:00",
-        "decision_id": 3,
-        "evaluation": "RETROSPECTIVE_ORIGINAL_UNAVAILABLE",
-        "ground_truth": "UNKNOWN",
-        "original_decision": "HOLD-DATA",
-        "policy_version": "dds.weather.guarded.v1",
-        "record_type": "retrospective",
-        "retrospective": true
-      },
-      {
-        "case_id": "DDS-ASTRO-BT-0001",
-        "content_hash": "f4fc0450914e34f313e2619daffe3bc5eff8c5423b97b149cfd0ab390b23c290",
-        "content_hash_valid": true,
-        "decided_at": "2026-12-18T04:06:21.341800+00:00",
-        "decision_id": 4,
-        "evaluation": "RETROSPECTIVE_ORIGINAL_UNAVAILABLE",
-        "ground_truth": "UNKNOWN",
-        "original_decision": "HOLD-DATA",
-        "policy_version": "dds.weather.guarded.v1",
-        "record_type": "retrospective",
-        "retrospective": true
-      },
-      {
-        "case_id": "DDS-ASTRO-BT-0001",
-        "content_hash": "0a35c2fc5063fd81de049afbd31e3ec6570b9eed58549671cad9e8f86f496d17",
-        "content_hash_valid": true,
-        "decided_at": "2026-12-18T04:07:32.993317+00:00",
-        "decision_id": 5,
-        "evaluation": "RETROSPECTIVE_ORIGINAL_UNAVAILABLE",
-        "ground_truth": "UNKNOWN",
-        "original_decision": "HOLD-DATA",
-        "policy_version": "dds.weather.guarded.v1",
-        "record_type": "retrospective",
-        "retrospective": true
-      },
-      {
-        "case_id": "DDS-ASTRO-BT-0001",
-        "content_hash": "7281ddb387671a56057a51ab679f5f62c5251b5804ce48cf5f6868a9ab53b0ee",
-        "content_hash_valid": true,
-        "decided_at": "2026-12-18T04:09:50.126756+00:00",
-        "decision_id": 6,
-        "evaluation": "RETROSPECTIVE_ORIGINAL_UNAVAILABLE",
-        "ground_truth": "UNKNOWN",
-        "original_decision": "HOLD-DATA",
-        "policy_version": "dds.weather.guarded.v1",
-        "record_type": "retrospective",
-        "retrospective": true
-      },
-      {
-        "case_id": "DDS-ASTRO-BT-0001",
-        "content_hash": "4a72ebe65cc27b37fd717a6835b3916facc8794e5a6ae245a36f67ea6a672a4b",
-        "content_hash_valid": true,
-        "decided_at": "2026-12-18T06:23:00.849347+00:00",
-        "decision_id": 7,
-        "evaluation": "RETROSPECTIVE_ORIGINAL_UNAVAILABLE",
-        "ground_truth": "UNKNOWN",
-        "original_decision": "HOLD-DATA",
-        "policy_version": "dds.weather.guarded.v1",
-        "record_type": "retrospective",
-        "retrospective": true
-      },
-      {
-        "case_id": "DDS-ASTRO-BT-0001",
-        "content_hash": "0612e91a2f64d1ae7e3bdbe197d618c01cb8de70959f4186bbc9b55e0d52e6ac",
-        "content_hash_valid": true,
-        "decided_at": "2026-12-18T06:25:18.269969+00:00",
-        "decision_id": 8,
-        "evaluation": "RETROSPECTIVE_ORIGINAL_UNAVAILABLE",
-        "ground_truth": "UNKNOWN",
-        "original_decision": "HOLD-DATA",
-        "policy_version": "dds.weather.guarded.v1",
-        "record_type": "retrospective",
-        "retrospective": true
-      },
-      {
-        "case_id": "DDS-ASTRO-BT-0001",
-        "content_hash": "8e33b68dc28bb873eabb6a6eebf09b06f814a256b6213cf56984e6774c28b07f",
-        "content_hash_valid": true,
-        "decided_at": "2026-12-18T07:56:43.684765+00:00",
-        "decision_id": 9,
         "evaluation": "RETROSPECTIVE_ORIGINAL_UNAVAILABLE",
         "ground_truth": "UNKNOWN",
         "original_decision": "HOLD-DATA",
@@ -126,94 +22,14 @@
     "hits": "N/A",
     "hold_data_count": 0,
     "misses": "N/A",
-    "total_preserved_decisions": 9,
-    "unverified_count": 9
+    "total_preserved_decisions": 1,
+    "unverified_count": 1
   },
   "decision_snapshot_evidence": [
     {
       "case_id": "DDS-ASTRO-BT-0001",
-      "decided_at": "2026-12-17T11:21:31.387247+00:00",
+      "decided_at": "2026-12-18T08:08:29.552941+00:00",
       "decision_id": 1,
-      "invalid_decided_at": false,
-      "rejected_after_decision_count": 2618,
-      "rule": "acquired_at <= decided_at and acquired_at <= valid_time",
-      "selected_acquired_at": [],
-      "selected_snapshot_count": 0
-    },
-    {
-      "case_id": "DDS-ASTRO-BT-0001",
-      "decided_at": "2026-12-17T11:23:23.259937+00:00",
-      "decision_id": 2,
-      "invalid_decided_at": false,
-      "rejected_after_decision_count": 2322,
-      "rule": "acquired_at <= decided_at and acquired_at <= valid_time",
-      "selected_acquired_at": [],
-      "selected_snapshot_count": 0
-    },
-    {
-      "case_id": "DDS-ASTRO-BT-0001",
-      "decided_at": "2026-12-18T01:01:07.342826+00:00",
-      "decision_id": 3,
-      "invalid_decided_at": false,
-      "rejected_after_decision_count": 1954,
-      "rule": "acquired_at <= decided_at and acquired_at <= valid_time",
-      "selected_acquired_at": [],
-      "selected_snapshot_count": 0
-    },
-    {
-      "case_id": "DDS-ASTRO-BT-0001",
-      "decided_at": "2026-12-18T04:06:21.341800+00:00",
-      "decision_id": 4,
-      "invalid_decided_at": false,
-      "rejected_after_decision_count": 1589,
-      "rule": "acquired_at <= decided_at and acquired_at <= valid_time",
-      "selected_acquired_at": [],
-      "selected_snapshot_count": 0
-    },
-    {
-      "case_id": "DDS-ASTRO-BT-0001",
-      "decided_at": "2026-12-18T04:07:32.993317+00:00",
-      "decision_id": 5,
-      "invalid_decided_at": false,
-      "rejected_after_decision_count": 1279,
-      "rule": "acquired_at <= decided_at and acquired_at <= valid_time",
-      "selected_acquired_at": [],
-      "selected_snapshot_count": 0
-    },
-    {
-      "case_id": "DDS-ASTRO-BT-0001",
-      "decided_at": "2026-12-18T04:09:50.126756+00:00",
-      "decision_id": 6,
-      "invalid_decided_at": false,
-      "rejected_after_decision_count": 969,
-      "rule": "acquired_at <= decided_at and acquired_at <= valid_time",
-      "selected_acquired_at": [],
-      "selected_snapshot_count": 0
-    },
-    {
-      "case_id": "DDS-ASTRO-BT-0001",
-      "decided_at": "2026-12-18T06:23:00.849347+00:00",
-      "decision_id": 7,
-      "invalid_decided_at": false,
-      "rejected_after_decision_count": 610,
-      "rule": "acquired_at <= decided_at and acquired_at <= valid_time",
-      "selected_acquired_at": [],
-      "selected_snapshot_count": 0
-    },
-    {
-      "case_id": "DDS-ASTRO-BT-0001",
-      "decided_at": "2026-12-18T06:25:18.269969+00:00",
-      "decision_id": 8,
-      "invalid_decided_at": false,
-      "rejected_after_decision_count": 304,
-      "rule": "acquired_at <= decided_at and acquired_at <= valid_time",
-      "selected_acquired_at": [],
-      "selected_snapshot_count": 0
-    },
-    {
-      "case_id": "DDS-ASTRO-BT-0001",
-      "decided_at": "2026-12-18T07:56:43.684765+00:00",
-      "decision_id": 9,
       "invalid_decided_at": false,
       "rejected_after_decision_count": 0,
       "rule": "acquired_at <= decided_at and acquired_at <= valid_time",
@@ -224,227 +40,11 @@
   "decision_snapshot_scoring": {
     "by_decision": {
       "1": {
-        "cutoff_decided_at": "2026-12-17T11:21:31.387247+00:00",
+        "cutoff_decided_at": "2026-12-18T08:08:29.552941+00:00",
         "decision_id": 1,
         "invalid_decided_at": false,
         "models": {},
-        "original_content_hash": "1dc508d2db067c1afb24eba8d00660b62b7553e6fd7b82d02fc0ffcbdd54450f",
-        "pass_gate": {
-          "evaluated_model_location_count": 0,
-          "evaluated_station_pair_count": 0,
-          "failure_reasons": [
-            "zero_evaluated_forecast_models",
-            "missing_expected_model:cwa_F-D0047-013",
-            "missing_expected_model:ecmwf_ifs025",
-            "missing_expected_model:gfs_seamless",
-            "missing_expected_location:case:DDS-ASTRO-BT-0001:elev_750m",
-            "missing_expected_location:township:10005080:大湖鄉"
-          ],
-          "full_coverage_station_pair_count": 0,
-          "min_required_coverage_pct": 100.0,
-          "passed": false,
-          "policy": "PASS requires 100% pre-event forecast coverage and 100% paired observation/variable-hour coverage (observed_hours == paired_hours == paired_hours_with_variables == expected_hours > 0) for every evaluated model/location and matched precision station; partial coverage or missing required paired hours withholds PASS and emits PARTIAL with explicit failure_reasons.",
-          "required_paired_hours_per_station": 10,
-          "status": "PARTIAL"
-        },
-        "record_type": "retrospective_scoring",
-        "status": "PARTIAL"
-      },
-      "2": {
-        "cutoff_decided_at": "2026-12-17T11:23:23.259937+00:00",
-        "decision_id": 2,
-        "invalid_decided_at": false,
-        "models": {},
-        "original_content_hash": "ac7c45f893ea676e4aa78ac41a07fa7cfb3176c42f8914ff6234c822d36e49d4",
-        "pass_gate": {
-          "evaluated_model_location_count": 0,
-          "evaluated_station_pair_count": 0,
-          "failure_reasons": [
-            "zero_evaluated_forecast_models",
-            "missing_expected_model:cwa_F-D0047-013",
-            "missing_expected_model:ecmwf_ifs025",
-            "missing_expected_model:gfs_seamless",
-            "missing_expected_location:case:DDS-ASTRO-BT-0001:elev_750m",
-            "missing_expected_location:township:10005080:大湖鄉"
-          ],
-          "full_coverage_station_pair_count": 0,
-          "min_required_coverage_pct": 100.0,
-          "passed": false,
-          "policy": "PASS requires 100% pre-event forecast coverage and 100% paired observation/variable-hour coverage (observed_hours == paired_hours == paired_hours_with_variables == expected_hours > 0) for every evaluated model/location and matched precision station; partial coverage or missing required paired hours withholds PASS and emits PARTIAL with explicit failure_reasons.",
-          "required_paired_hours_per_station": 10,
-          "status": "PARTIAL"
-        },
-        "record_type": "retrospective_scoring",
-        "status": "PARTIAL"
-      },
-      "3": {
-        "cutoff_decided_at": "2026-12-18T01:01:07.342826+00:00",
-        "decision_id": 3,
-        "invalid_decided_at": false,
-        "models": {},
-        "original_content_hash": "f00dc3ea1b836d483ad749f6e314af9990a4e6ab8bb03dd86379bae3308c0b43",
-        "pass_gate": {
-          "evaluated_model_location_count": 0,
-          "evaluated_station_pair_count": 0,
-          "failure_reasons": [
-            "zero_evaluated_forecast_models",
-            "missing_expected_model:cwa_F-D0047-013",
-            "missing_expected_model:ecmwf_ifs025",
-            "missing_expected_model:gfs_seamless",
-            "missing_expected_location:case:DDS-ASTRO-BT-0001:elev_750m",
-            "missing_expected_location:township:10005080:大湖鄉"
-          ],
-          "full_coverage_station_pair_count": 0,
-          "min_required_coverage_pct": 100.0,
-          "passed": false,
-          "policy": "PASS requires 100% pre-event forecast coverage and 100% paired observation/variable-hour coverage (observed_hours == paired_hours == paired_hours_with_variables == expected_hours > 0) for every evaluated model/location and matched precision station; partial coverage or missing required paired hours withholds PASS and emits PARTIAL with explicit failure_reasons.",
-          "required_paired_hours_per_station": 10,
-          "status": "PARTIAL"
-        },
-        "record_type": "retrospective_scoring",
-        "status": "PARTIAL"
-      },
-      "4": {
-        "cutoff_decided_at": "2026-12-18T04:06:21.341800+00:00",
-        "decision_id": 4,
-        "invalid_decided_at": false,
-        "models": {},
-        "original_content_hash": "f4fc0450914e34f313e2619daffe3bc5eff8c5423b97b149cfd0ab390b23c290",
-        "pass_gate": {
-          "evaluated_model_location_count": 0,
-          "evaluated_station_pair_count": 0,
-          "failure_reasons": [
-            "zero_evaluated_forecast_models",
-            "missing_expected_model:cwa_F-D0047-013",
-            "missing_expected_model:ecmwf_ifs025",
-            "missing_expected_model:gfs_seamless",
-            "missing_expected_location:case:DDS-ASTRO-BT-0001:elev_750m",
-            "missing_expected_location:township:10005080:大湖鄉"
-          ],
-          "full_coverage_station_pair_count": 0,
-          "min_required_coverage_pct": 100.0,
-          "passed": false,
-          "policy": "PASS requires 100% pre-event forecast coverage and 100% paired observation/variable-hour coverage (observed_hours == paired_hours == paired_hours_with_variables == expected_hours > 0) for every evaluated model/location and matched precision station; partial coverage or missing required paired hours withholds PASS and emits PARTIAL with explicit failure_reasons.",
-          "required_paired_hours_per_station": 10,
-          "status": "PARTIAL"
-        },
-        "record_type": "retrospective_scoring",
-        "status": "PARTIAL"
-      },
-      "5": {
-        "cutoff_decided_at": "2026-12-18T04:07:32.993317+00:00",
-        "decision_id": 5,
-        "invalid_decided_at": false,
-        "models": {},
-        "original_content_hash": "0a35c2fc5063fd81de049afbd31e3ec6570b9eed58549671cad9e8f86f496d17",
-        "pass_gate": {
-          "evaluated_model_location_count": 0,
-          "evaluated_station_pair_count": 0,
-          "failure_reasons": [
-            "zero_evaluated_forecast_models",
-            "missing_expected_model:cwa_F-D0047-013",
-            "missing_expected_model:ecmwf_ifs025",
-            "missing_expected_model:gfs_seamless",
-            "missing_expected_location:case:DDS-ASTRO-BT-0001:elev_750m",
-            "missing_expected_location:township:10005080:大湖鄉"
-          ],
-          "full_coverage_station_pair_count": 0,
-          "min_required_coverage_pct": 100.0,
-          "passed": false,
-          "policy": "PASS requires 100% pre-event forecast coverage and 100% paired observation/variable-hour coverage (observed_hours == paired_hours == paired_hours_with_variables == expected_hours > 0) for every evaluated model/location and matched precision station; partial coverage or missing required paired hours withholds PASS and emits PARTIAL with explicit failure_reasons.",
-          "required_paired_hours_per_station": 10,
-          "status": "PARTIAL"
-        },
-        "record_type": "retrospective_scoring",
-        "status": "PARTIAL"
-      },
-      "6": {
-        "cutoff_decided_at": "2026-12-18T04:09:50.126756+00:00",
-        "decision_id": 6,
-        "invalid_decided_at": false,
-        "models": {},
-        "original_content_hash": "7281ddb387671a56057a51ab679f5f62c5251b5804ce48cf5f6868a9ab53b0ee",
-        "pass_gate": {
-          "evaluated_model_location_count": 0,
-          "evaluated_station_pair_count": 0,
-          "failure_reasons": [
-            "zero_evaluated_forecast_models",
-            "missing_expected_model:cwa_F-D0047-013",
-            "missing_expected_model:ecmwf_ifs025",
-            "missing_expected_model:gfs_seamless",
-            "missing_expected_location:case:DDS-ASTRO-BT-0001:elev_750m",
-            "missing_expected_location:township:10005080:大湖鄉"
-          ],
-          "full_coverage_station_pair_count": 0,
-          "min_required_coverage_pct": 100.0,
-          "passed": false,
-          "policy": "PASS requires 100% pre-event forecast coverage and 100% paired observation/variable-hour coverage (observed_hours == paired_hours == paired_hours_with_variables == expected_hours > 0) for every evaluated model/location and matched precision station; partial coverage or missing required paired hours withholds PASS and emits PARTIAL with explicit failure_reasons.",
-          "required_paired_hours_per_station": 10,
-          "status": "PARTIAL"
-        },
-        "record_type": "retrospective_scoring",
-        "status": "PARTIAL"
-      },
-      "7": {
-        "cutoff_decided_at": "2026-12-18T06:23:00.849347+00:00",
-        "decision_id": 7,
-        "invalid_decided_at": false,
-        "models": {},
-        "original_content_hash": "4a72ebe65cc27b37fd717a6835b3916facc8794e5a6ae245a36f67ea6a672a4b",
-        "pass_gate": {
-          "evaluated_model_location_count": 0,
-          "evaluated_station_pair_count": 0,
-          "failure_reasons": [
-            "zero_evaluated_forecast_models",
-            "missing_expected_model:cwa_F-D0047-013",
-            "missing_expected_model:ecmwf_ifs025",
-            "missing_expected_model:gfs_seamless",
-            "missing_expected_location:case:DDS-ASTRO-BT-0001:elev_750m",
-            "missing_expected_location:township:10005080:大湖鄉"
-          ],
-          "full_coverage_station_pair_count": 0,
-          "min_required_coverage_pct": 100.0,
-          "passed": false,
-          "policy": "PASS requires 100% pre-event forecast coverage and 100% paired observation/variable-hour coverage (observed_hours == paired_hours == paired_hours_with_variables == expected_hours > 0) for every evaluated model/location and matched precision station; partial coverage or missing required paired hours withholds PASS and emits PARTIAL with explicit failure_reasons.",
-          "required_paired_hours_per_station": 10,
-          "status": "PARTIAL"
-        },
-        "record_type": "retrospective_scoring",
-        "status": "PARTIAL"
-      },
-      "8": {
-        "cutoff_decided_at": "2026-12-18T06:25:18.269969+00:00",
-        "decision_id": 8,
-        "invalid_decided_at": false,
-        "models": {},
-        "original_content_hash": "0612e91a2f64d1ae7e3bdbe197d618c01cb8de70959f4186bbc9b55e0d52e6ac",
-        "pass_gate": {
-          "evaluated_model_location_count": 0,
-          "evaluated_station_pair_count": 0,
-          "failure_reasons": [
-            "zero_evaluated_forecast_models",
-            "missing_expected_model:cwa_F-D0047-013",
-            "missing_expected_model:ecmwf_ifs025",
-            "missing_expected_model:gfs_seamless",
-            "missing_expected_location:case:DDS-ASTRO-BT-0001:elev_750m",
-            "missing_expected_location:township:10005080:大湖鄉"
-          ],
-          "full_coverage_station_pair_count": 0,
-          "min_required_coverage_pct": 100.0,
-          "passed": false,
-          "policy": "PASS requires 100% pre-event forecast coverage and 100% paired observation/variable-hour coverage (observed_hours == paired_hours == paired_hours_with_variables == expected_hours > 0) for every evaluated model/location and matched precision station; partial coverage or missing required paired hours withholds PASS and emits PARTIAL with explicit failure_reasons.",
-          "required_paired_hours_per_station": 10,
-          "status": "PARTIAL"
-        },
-        "record_type": "retrospective_scoring",
-        "status": "PARTIAL"
-      },
-      "9": {
-        "cutoff_decided_at": "2026-12-18T07:56:43.684765+00:00",
-        "decision_id": 9,
-        "invalid_decided_at": false,
-        "models": {},
-        "original_content_hash": "8e33b68dc28bb873eabb6a6eebf09b06f814a256b6213cf56984e6774c28b07f",
+        "original_content_hash": "772a0dc19a50c1af2f4f6f5c443b74549442ef4af743fe8158ebed606d8fc541",
         "pass_gate": {
           "evaluated_model_location_count": 0,
           "evaluated_station_pair_count": 0,
@@ -510,7 +110,7 @@
     "promotion_policy": "Fallback reference stations are strictly opt-in diagnostic references; never merged into validated precision-station metrics, never promote status to PASS, and never eligible for WP-08 calibration.",
     "reference_types_used": []
   },
-  "generated_at": "2026-12-18T07:56:47.677209+00:00",
+  "generated_at": "2026-12-18T08:08:33.973443+00:00",
   "missing_evidence_reasons": [
     "Zero pre-event forecast snapshots persisted before valid_time (ephemeral pilot cache lost pre-event snapshots prior to WP-04).",
     "PASS withheld due to partial forecast/observation coverage or missing required paired hours (see pass_gate.failure_reasons)."
