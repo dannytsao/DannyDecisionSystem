@@ -13,7 +13,7 @@ Scope: `adapters/weather-collector/**` only. No modifications to DDS Runtime, LI
 | WP-04 | `storage.py` | Append-only SQLite store (`WAL`, `synchronous=FULL`) with `BEFORE UPDATE`/`BEFORE DELETE` immutability triggers, content-hash deduplication, and full provenance (`issue_time`, `run_time`, `valid_time`, `acquired_at`, `payload_sha256`). |
 | WP-05 | `satellite.py` | Official CWA satellite products (`O-B0028-003` Taiwan IR Color, `O-B0032-004` High-Res East Asia Enhanced IR) + companion `.json` `ObsTime`/`GeoInfo` metadata; preserves raw image bytes on disk, validates dimensions/integrity/entropy/freshness, and explicitly distinguishes observation metadata from unverified visual inference. |
 | WP-06 | `reliability.py`, `app.py` | Freshness thresholds, CWA sentinel normalization (`-99`, `-998`, `-999`, `T`), schema range validation, bounded exponential retries, HTTP 429 `Retry-After` cooldowns, secret redaction, and 7-day Gate 2 reliability metrics (`/metrics/reliability`). |
-| WP-07 | `backtest.py` | Strict pre-event forecast vs `OBSERVED` station pairing by `(valid_time, station, variable)`, MAE/bias/RMSE/coverage/decision hit-miss computation, explicit `N/A` when evidence is missing, and immutable decision preservation. |
+| WP-07 | `backtest.py` | Strict pre-event forecast vs `OBSERVED` station pairing with hybrid location/station enforcement (`township:<geocode>:<town_name>` exact township matching; point forecasts `case:<case_id>:...` via explicit `location_station_map` or configurable `PointPairingPolicy`; `station:<station_id>` exact match; fail-closed on unmapped/missing/mismatched identifiers), MAE/bias/RMSE/coverage/decision hit-miss computation, explicit `N/A` when evidence is missing, and immutable decision preservation. |
 | WP-08 | `decision.py` | `HOLD-DATA` gate on stale/missing obs or incomplete forecast coverage, inter-model spread & CWA-vs-NWP disagreement handling, calibration guard blocking model weight edits below 30 independent cases, and baseline vs guarded comparison suite. |
 
 ## Endpoints
@@ -26,6 +26,29 @@ Scope: `adapters/weather-collector/**` only. No modifications to DDS Runtime, LI
 - `GET /decision` — current WP-08 guarded decision (`GO` / `NO-GO` / `BORDERLINE` / `HOLD-DATA`)
 - `GET /backtest` — reproducible backtest report for the configured case window
 - `GET /metrics/reliability` — Gate 2 numerator/denominator & observed span metrics
+
+## WP-07 Hybrid Forecast-to-Station Pairing Policy
+
+`backtest.py:run_backtest_report()` enforces fail-closed spatial/station pairing by `(case_id, valid_time, canonical_location_key, variable)`:
+
+1. **CWA township forecasts** (`cwa_F-D0047-*`): derive and preserve canonical identity `township:<geocode>:<town_name>` and enforce `town == town_name` **per observation row/hour** (never resolving a single station-level town across hours). Unrelated townships and observation rows with missing or conflicting `town` are excluded.
+2. **Point forecasts** (`case:<case_id>:...`, e.g., Open-Meteo target POI forecasts): require either:
+   - an explicit `location_station_map` entry (`{location_key: [station_ids...]}`), **or**
+   - an explicit `PointPairingPolicy(max_distance_km, max_abs_elevation_diff_m, allowed_station_roles)` evaluated against target coordinates/elevation and station metadata.
+   `run_backtest_report()` never invents thresholds silently; when neither is passed, point forecasts fail closed with `0` paired stations.
+3. **Direct station forecasts** (`station:<station_id>`): pair strictly with observations matching `station_id`.
+4. **Fail-closed identifiers & diagnostic sanitization**: missing or mismatched `case_id`, missing/malformed `location_key`, missing `station_id`, missing station coordinates/elevation/role in threshold mode, or ambiguous multi-location matches for the same `(model, station_id)` are excluded and reported under `excluded_forecasts`, `excluded_observations`, and `models[*].excluded_stations`. Any coordinate-bearing, secret-bearing, or arbitrary unstructured `location_key` is redacted via `sanitize_location_key()` to a deterministic non-sensitive SHA-256 identity (`redacted_location:<hash>` or `case:<case_id>:redacted_<hash>`) across all diagnostics.
+5. **Fallback reference station labeling (strictly opt-in)**: if future analysis passes explicit `FallbackStationReference(location_key, station_id, reference_type)` entries (allowed labels: `nearest_station_reference`, `township_station_reference`, `synoptic_archive_reference`), they are reported solely under `fallback_reference_by_station` and `fallback_reference_summary` with `is_fallback_reference: true`, `included_in_precision_metrics: false`, and `eligible_for_wp08_calibration: false`. Fallback references are never silently enabled, never merged into `by_station` / `total_paired_variable_samples`, never promote report `status` to `PASS`, and never enter WP-08 calibration.
+6. **Strict `PASS` vs `PARTIAL` gating (`pass_gate`)**: `status == "PASS"` is emitted **only** when `expected_hours > 0` and **every** evaluated `(model, location)` has 100% pre-event forecast coverage (`pre_event_forecast_hours == expected_hours`), at least one matched precision station, and **every** matched precision station achieves 100% observation, paired-hour, and paired-variable-hour coverage (`observed_hours == paired_hours == paired_hours_with_variables == expected_hours`). Any partial forecast/observation coverage, multi-station split coverage, missing required paired hours, or missing variable pairs withholds `PASS`, emits `status == "PARTIAL"`, and records explicit per-scope diagnostics in `pass_gate.failure_reasons` and `missing_evidence_reasons`.
+
+### Runtime Configuration (`config.py` / `app.py` / `cli.py`)
+
+| Env Var | Default | Purpose |
+| --- | --- | --- |
+| `DDS_PAIRING_MAX_DISTANCE_KM` | `15.0` | Max horizontal distance (km) from target POI for point-forecast proxy pairing (matches WP-02 elevation-band distance criterion). |
+| `DDS_PAIRING_MAX_ELEVATION_DIFF_M` | `300.0` | Max absolute elevation delta (m) from target POI for point-forecast proxy pairing (matches WP-02 `|delta_alt| <= 300m` criterion). |
+| `DDS_PAIRING_ALLOWED_ROLES` | `primary_elevation_match,nearest_geographic_station,flanking_reference` | Comma-separated WP-02 station roles allowed for point-forecast threshold pairing (`synoptic_archive_reference` 30–51 km distant stations are excluded by default). |
+| `DDS_PAIRING_LOCATION_STATION_MAP` | *(unset)* | Optional JSON object mapping exact `location_key` to an explicit list of allowed `station_id`s (takes precedence for mapped keys). |
 
 ## Running Locally & Testing
 
