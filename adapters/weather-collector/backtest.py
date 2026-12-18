@@ -796,7 +796,6 @@ def run_backtest_report(
     expected_utc = [_canonical_hour_utc(h) for h in expected_hours]
     expected_set = {h for h in expected_utc if h is not None}
     n_expected_hours = len(expected_set)
-    source_rows = list(observations) + list(forecasts)
     if required_variables is None:
         required_var_set = tuple(DEFAULT_REQUIRED_VARIABLES)
     else:
@@ -1113,9 +1112,9 @@ def run_backtest_report(
     if observed_station_hours == 0:
         pass_gate_failures.append("zero_validated_observations")
     expected_station_set = {str(s) for s in (expected_station_ids or (station_metadata or {}).keys()) if str(s)}
-    expected_model_set = {str(m) for m in (expected_models or model_summaries.keys()) if str(m)}
+    expected_model_set = {str(m) for m in (expected_models or ()) if str(m)}
     expected_location_set = {
-        sanitize_location_key(str(k)) for k in (expected_location_keys or loc_identities.keys()) if str(k)
+        sanitize_location_key(str(k)) for k in (expected_location_keys or ()) if str(k)
     }
     if not model_summaries:
         pass_gate_failures.append("zero_evaluated_forecast_models")
@@ -1211,18 +1210,18 @@ def run_backtest_report(
             "PASS withheld due to partial forecast/observation coverage or missing required paired hours (see pass_gate.failure_reasons)."
         )
 
-    decision_scoring: Dict[str, Any] = {"status": "N/A", "models": {}}
-    decision_times = [parse_iso_timestamp(d.get("decided_at")) for d in decisions]
-    decision_times = [t for t in decision_times if t is not None]
-    if decision_times:
-        cutoff = min(decision_times)
+    decision_scoring: Dict[str, Any] = {"status": "N/A", "by_decision": {}}
+    for decision in decisions:
+        cutoff = parse_iso_timestamp(decision.get("decided_at"))
+        if cutoff is None:
+            continue
         pre_decision_forecasts = []
         for row in forecasts:
             at = parse_iso_timestamp(row.get("acquired_at")); vt = parse_iso_timestamp(row.get("valid_time"))
-            if at is not None and vt is not None and at <= cutoff and at <= vt:
+            if row.get("case_id") == decision.get("case_id") and at is not None and vt is not None and at <= cutoff and at <= vt:
                 pre_decision_forecasts.append(row)
         snap = run_backtest_report(
-            case_id=case_id, window_start=window_start, window_end=window_end,
+            case_id=decision.get("case_id") or case_id, window_start=window_start, window_end=window_end,
             expected_hours=expected_hours, observations=observations, forecasts=pre_decision_forecasts, decisions=[],
             station_metadata=station_metadata, require_pre_event_forecast=require_pre_event_forecast,
             location_station_map=location_station_map, target_location=target_location,
@@ -1230,7 +1229,10 @@ def run_backtest_report(
             expected_station_ids=expected_station_set, expected_models=expected_model_set,
             expected_location_keys=expected_location_set, required_variables=required_var_set,
         )
-        decision_scoring = {"status": snap["status"], "models": snap["models"], "pass_gate": snap["pass_gate"]}
+        decision_scoring["by_decision"][str(decision.get("id"))] = {
+            "decision_id": decision.get("id"), "cutoff_decided_at": decision.get("decided_at"),
+            "status": snap["status"], "models": snap["models"], "pass_gate": snap["pass_gate"],
+        }
 
     return {
         "schema": "dds.weather.backtest.v1",

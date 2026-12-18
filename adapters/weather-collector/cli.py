@@ -16,7 +16,7 @@ from typing import Any, Dict
 from app import WeatherCollectorService
 from backfill import generate_expected_hourly_slots, run_backfill
 from backtest import PointPairingPolicy, run_backtest_report
-from config import DEFAULT_REQUIRED_VARIABLES, load_config
+from config import DEFAULT_EXPECTED_MODELS, DEFAULT_REQUIRED_VARIABLES, expected_location_keys_for_target, load_config
 from decision import run_policy_comparison_suite
 from reliability import utc_now_iso
 
@@ -204,8 +204,8 @@ def run_live_evidence_capture(evidence_dir: Path, *, include_auto_archive: bool 
         point_pairing_policy=point_policy,
         required_variables=DEFAULT_REQUIRED_VARIABLES,
         expected_station_ids=station_meta_map.keys(),
-        expected_models={f.get("model") for f in svc.store.query_forecasts(case_id=cfg.target.case_id) if f.get("model")},
-        expected_location_keys={f.get("location_key") for f in svc.store.query_forecasts(case_id=cfg.target.case_id) if f.get("location_key")},
+        expected_models=DEFAULT_EXPECTED_MODELS,
+        expected_location_keys=expected_location_keys_for_target(cfg.target, cfg.pairing_location_station_map),
     )
     _write_json(evidence_dir / "wp07_bt0001_report.json", bt0001_report)
 

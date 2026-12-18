@@ -1024,6 +1024,31 @@ class BacktestAndDecisionTests(unittest.TestCase):
         self.assertEqual(rep["models"]["m"]["by_station"]["C0E610"]["paired_hours_with_variables"], 0)
         self.assertEqual(rep["models"]["m"]["by_station"]["C0E610"]["variables"]["relative_humidity_pct"]["n_paired"], 0)
 
+    def test_infinite_values_and_missing_authoritative_geocode_fail_closed(self) -> None:
+        slot = "2026-12-14T20:00:00+08:00"
+        obs = [{"case_id": "SAFE", "station_id": "S1", "town": "大湖鄉", "obs_time": slot,
+                "data_status": "OBSERVED", "variables": {"temperature_c": float("inf"), "relative_humidity_pct": 80.0}}]
+        fcst = [{"case_id": "SAFE", "model": "cwa_m", "location_key": "township:10005080:大湖鄉",
+                 "valid_time": slot, "acquired_at": "2026-12-14T04:00:00+00:00",
+                 "variables": {"temperature_c": float("-inf"), "relative_humidity_pct": 80.0},
+                 "provenance": {"geocode": "10005080", "town_name": "大湖鄉"}}]
+        rep = run_backtest_report(case_id="SAFE", window_start=slot, window_end=slot, expected_hours=[slot],
+                                  observations=obs, forecasts=fcst, decisions=[])
+        self.assertFalse(rep["pass_gate"]["passed"])
+        self.assertEqual(rep["models"]["cwa_m"]["by_location"]["township:10005080:大湖鄉"]["by_station"], {})
+
+    def test_default_dual_variable_requirement_can_pass(self) -> None:
+        slot = "2026-12-14T20:00:00+08:00"
+        obs = [{"case_id": "DUAL", "station_id": "S1", "obs_time": slot, "data_status": "OBSERVED",
+                "variables": {"temperature_c": 10.0, "relative_humidity_pct": 80.0}}]
+        fcst = [{"case_id": "DUAL", "model": "m", "location_key": "station:S1", "valid_time": slot,
+                 "acquired_at": "2026-12-14T04:00:00+00:00",
+                 "variables": {"temperature_c": 11.0, "relative_humidity_pct": 81.0}}]
+        rep = run_backtest_report(case_id="DUAL", window_start=slot, window_end=slot, expected_hours=[slot],
+                                  observations=obs, forecasts=fcst, decisions=[])
+        self.assertTrue(rep["pass_gate"]["passed"])
+        self.assertEqual(rep["required_variables"], ["temperature_c", "relative_humidity_pct"])
+
     def test_expected_station_absence_and_pre_decision_snapshot(self) -> None:
         slot = "2026-12-14T20:00:00+08:00"
         obs = [{"case_id": "EXP", "station_id": "C0E610", "obs_time": slot,
@@ -1044,9 +1069,38 @@ class BacktestAndDecisionTests(unittest.TestCase):
         self.assertEqual(evidence["selected_acquired_at"], ["2026-12-14T03:00:00+00:00"])
         self.assertEqual(evidence["rejected_after_decision_count"], 1)
         self.assertEqual(
-            rep["decision_snapshot_scoring"]["models"]["m"]["by_station"]["C0E610"]["variables"]["temperature_c"]["mae"],
+            rep["decision_snapshot_scoring"]["by_decision"]["1"]["models"]["m"]["by_station"]["C0E610"]["variables"]["temperature_c"]["mae"],
             1.0,
         )
+
+    def test_expected_model_and_location_batch_absence_withholds_pass(self) -> None:
+        slot = "2026-12-14T20:00:00+08:00"
+        row = {"case_id": "SETS", "station_id": "S1", "obs_time": slot, "data_status": "OBSERVED",
+               "variables": {"temperature_c": 10.0, "relative_humidity_pct": 80.0}}
+        fcst = {"case_id": "SETS", "model": "m", "location_key": "station:S1", "valid_time": slot,
+                "acquired_at": "2026-12-14T04:00:00+00:00",
+                "variables": {"temperature_c": 11.0, "relative_humidity_pct": 81.0}}
+        rep = run_backtest_report(case_id="SETS", window_start=slot, window_end=slot, expected_hours=[slot],
+                                  observations=[row], forecasts=[fcst], decisions=[],
+                                  expected_models=["m", "missing-model"], expected_location_keys=["station:S1", "station:missing"])
+        self.assertFalse(rep["pass_gate"]["passed"])
+        self.assertIn("missing_expected_model:missing-model", rep["pass_gate"]["failure_reasons"])
+        self.assertIn("missing_expected_location:station:missing", rep["pass_gate"]["failure_reasons"])
+
+    def test_multiple_decisions_have_independent_snapshot_cutoffs(self) -> None:
+        slot = "2026-12-14T20:00:00+08:00"
+        obs = [{"case_id": "MULTI", "station_id": "S1", "obs_time": slot, "data_status": "OBSERVED",
+                "variables": {"temperature_c": 10.0, "relative_humidity_pct": 80.0}}]
+        forecasts = [{"case_id": "MULTI", "model": "m", "location_key": "station:S1", "valid_time": slot,
+                      "acquired_at": at, "variables": {"temperature_c": temp, "relative_humidity_pct": 80.0}}
+                     for at, temp in (("2026-12-14T03:00:00+00:00", 11.0), ("2026-12-14T05:00:00+00:00", 12.0))]
+        decisions = [{"id": 1, "case_id": "MULTI", "decided_at": "2026-12-14T04:00:00+00:00", "decision": "GO"},
+                     {"id": 2, "case_id": "MULTI", "decided_at": "2026-12-14T06:00:00+00:00", "decision": "GO"}]
+        rep = run_backtest_report(case_id="MULTI", window_start=slot, window_end=slot, expected_hours=[slot],
+                                  observations=obs, forecasts=forecasts, decisions=decisions)
+        self.assertEqual(sorted(rep["decision_snapshot_scoring"]["by_decision"]), ["1", "2"])
+        self.assertEqual(rep["decision_snapshot_scoring"]["by_decision"]["1"]["cutoff_decided_at"], decisions[0]["decided_at"])
+        self.assertEqual(rep["decision_snapshot_scoring"]["by_decision"]["2"]["cutoff_decided_at"], decisions[1]["decided_at"])
 
     def test_conflicting_township_geocode_is_excluded(self) -> None:
         slot = "2026-12-14T20:00:00+08:00"

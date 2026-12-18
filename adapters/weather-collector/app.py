@@ -26,7 +26,7 @@ from urllib.parse import urlencode, urlparse
 
 from backfill import generate_expected_hourly_slots
 from backtest import PointPairingPolicy, run_backtest_report
-from config import CollectorConfig, DEFAULT_REQUIRED_VARIABLES, get_secret_values, load_config
+from config import CollectorConfig, DEFAULT_EXPECTED_MODELS, DEFAULT_REQUIRED_VARIABLES, expected_location_keys_for_target, get_secret_values, load_config
 from cwa import CWAClient
 from decision import guarded_decision
 from reliability import (
@@ -561,8 +561,8 @@ class WeatherCollectorService:
             point_pairing_policy=point_policy,
             required_variables=DEFAULT_REQUIRED_VARIABLES,
             expected_station_ids=station_meta_map.keys(),
-            expected_models={f.get("model") for f in fcsts if f.get("model")},
-            expected_location_keys={f.get("location_key") for f in fcsts if f.get("location_key")},
+            expected_models=DEFAULT_EXPECTED_MODELS,
+            expected_location_keys=expected_location_keys_for_target(self.config.target, self.config.pairing_location_station_map),
         )
 
 
