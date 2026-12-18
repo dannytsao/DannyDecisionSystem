@@ -34,7 +34,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple, Union
 
-from reliability import parse_iso_timestamp, redact_secrets, utc_now_iso
+from reliability import compute_content_hash, parse_iso_timestamp, redact_secrets, utc_now_iso
 from config import DEFAULT_REQUIRED_VARIABLES
 from stations import haversine_km
 
@@ -598,11 +598,21 @@ def _decision_snapshot_evidence(
 ) -> List[Dict[str, Any]]:
     """Record the immutable pre-decision snapshot boundary for each decision."""
     out: List[Dict[str, Any]] = []
+    seen_ids: set[Any] = set()
     for dec in decisions:
         decided_at = parse_iso_timestamp(dec.get("decided_at"))
         case_id = dec.get("case_id")
         selected: Dict[str, Any] = {}
         rejected_after = 0
+        duplicate_id = dec.get("id") in seen_ids
+        invalid_decision = decided_at is None or dec.get("id") is None or duplicate_id
+        seen_ids.add(dec.get("id"))
+        if invalid_decision:
+            out.append({"decision_id": dec.get("id"), "case_id": case_id, "decided_at": dec.get("decided_at"),
+                        "invalid_decided_at": decided_at is None, "invalid_decision_id": dec.get("id") is None or duplicate_id,
+                        "selected_snapshot_count": 0, "selected_acquired_at": [], "rejected_after_decision_count": 0,
+                        "rule": "acquired_at <= decided_at and acquired_at <= valid_time"})
+            continue
         for row in forecasts:
             at = parse_iso_timestamp(row.get("acquired_at"))
             vt = parse_iso_timestamp(row.get("valid_time"))
@@ -658,6 +668,7 @@ def compute_variable_metrics(pairs: List[Tuple[float, float]], *, n_expected: in
 def evaluate_decision_outcomes(
     decisions: List[Dict[str, Any]],
     verified_outcomes: Optional[Dict[str, str]] = None,
+    window_start: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Evaluate preserved decisions against independent verified ground-truth outcomes (GO/NO-GO).
 
@@ -675,9 +686,21 @@ def evaluate_decision_outcomes(
 
     for dec in decisions:
         case_id = dec.get("case_id", "")
+        decided_dt = parse_iso_timestamp(dec.get("decided_at"))
+        window_start_dt = parse_iso_timestamp(window_start) if window_start else None
+        hash_basis = {"case_id": dec.get("case_id"), "policy_version": dec.get("policy_version"),
+                      "decided_at": dec.get("decided_at"), "window_start": dec.get("window_start"),
+                      "window_end": dec.get("window_end"), "decision": dec.get("decision"),
+                      "confidence": dec.get("confidence"), "disagreement_flag": bool(dec.get("disagreement_flag", False)),
+                      "evidence_refs": dec.get("evidence_refs", {})}
+        hash_valid = bool(dec.get("content_hash")) and compute_content_hash(hash_basis) == dec.get("content_hash")
+        original = bool(hash_valid and decided_dt and window_start_dt and decided_dt <= window_start_dt)
         verdict = dec.get("decision", "HOLD-DATA")
         truth = outcomes.get(case_id, "UNKNOWN")
-        if verdict == "HOLD-DATA":
+        if not original:
+            unverified += 1
+            outcome_label = "RETROSPECTIVE_ORIGINAL_UNAVAILABLE" if decided_dt else "INVALID_OR_MISSING_DECISION_TIMESTAMP"
+        elif verdict == "HOLD-DATA":
             held_data += 1
             outcome_label = "HELD_FOR_DATA"
         elif truth == "UNKNOWN":
@@ -701,8 +724,9 @@ def evaluate_decision_outcomes(
                 "decided_at": dec.get("decided_at"),
                 "policy_version": dec.get("policy_version"),
                 "content_hash": dec.get("content_hash"),
-                "record_type": "original_immutable",
-                "retrospective": False,
+                "record_type": "original_immutable" if original else ("retrospective" if decided_dt else "unknown"),
+                "retrospective": not original,
+                "content_hash_valid": hash_valid,
                 "original_decision": verdict,
                 "ground_truth": truth,
                 "evaluation": outcome_label,
@@ -1103,7 +1127,7 @@ def run_backtest_report(
             "excluded_stations": model_excluded_stations,
         }
 
-    decision_eval = evaluate_decision_outcomes(decisions, verified_outcomes)
+    decision_eval = evaluate_decision_outcomes(decisions, verified_outcomes, window_start=window_start)
 
     observed_station_hours = sum(len(h) for h in obs_by_station.values())
 
@@ -1127,6 +1151,14 @@ def run_backtest_report(
         pass_gate_failures.append("missing_expected_model_set")
     if expected_location_keys is None or not expected_location_set:
         pass_gate_failures.append("missing_expected_location_set")
+    for pair_model, pair_locations in (expected_pairings or {}).items():
+        if not pair_locations:
+            pass_gate_failures.append(f"missing_expected_pairing_scope:{_sanitize_token(pair_model)}")
+        for pair_location, pair_stations in pair_locations.items():
+            if not tuple(pair_stations):
+                pass_gate_failures.append(
+                    f"missing_expected_pairing_scope:{_sanitize_token(pair_model)}:{sanitize_location_key(str(pair_location))}"
+                )
     if not model_summaries:
         pass_gate_failures.append("zero_evaluated_forecast_models")
 
@@ -1226,10 +1258,11 @@ def run_backtest_report(
     decision_scoring: Dict[str, Any] = {"status": "N/A", "by_decision": {}}
     for decision in decisions:
         cutoff = parse_iso_timestamp(decision.get("decided_at"))
-        if cutoff is None:
+        if cutoff is None or decision.get("id") is None:
             decision_scoring["by_decision"][str(decision.get("id"))] = {
                 "decision_id": decision.get("id"), "cutoff_decided_at": decision.get("decided_at"),
-                "invalid_decided_at": True, "status": "INVALID_DECISION_TIMESTAMP", "models": {},
+                "invalid_decided_at": cutoff is None, "invalid_decision_id": decision.get("id") is None,
+                "status": "INVALID_DECISION_RECORD", "models": {},
             }
             continue
         pre_decision_forecasts = []

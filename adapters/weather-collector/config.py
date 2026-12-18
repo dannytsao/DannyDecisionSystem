@@ -18,6 +18,11 @@ from typing import Any, Dict, List, Optional, Tuple
 DEFAULT_CASE_ID = "DDS-ASTRO-BT-0001"
 DEFAULT_REQUIRED_VARIABLES: Tuple[str, ...] = ("temperature_c", "relative_humidity_pct")
 DEFAULT_EXPECTED_MODELS: Tuple[str, ...] = ("cwa_F-D0047-013", "ecmwf_ifs025", "gfs_seamless")
+DEFAULT_EXPECTED_PAIRINGS = {
+    "ecmwf_ifs025": {"case:DDS-ASTRO-BT-0001:elev_750m": ("C0E610",)},
+    "gfs_seamless": {"case:DDS-ASTRO-BT-0001:elev_750m": ("C0E610",)},
+    "cwa_F-D0047-013": {"township:10005080:大湖鄉": ("K2E710",)},
+}
 
 
 def expected_location_keys_for_target(target: "TargetLocation", location_map: Optional[Dict[str, Tuple[str, ...]]] = None) -> Tuple[str, ...]:

@@ -26,7 +26,7 @@ from urllib.parse import urlencode, urlparse
 
 from backfill import generate_expected_hourly_slots
 from backtest import PointPairingPolicy, run_backtest_report
-from config import CollectorConfig, DEFAULT_EXPECTED_MODELS, DEFAULT_REQUIRED_VARIABLES, expected_location_keys_for_target, get_secret_values, load_config
+from config import CollectorConfig, DEFAULT_EXPECTED_MODELS, DEFAULT_EXPECTED_PAIRINGS, DEFAULT_REQUIRED_VARIABLES, expected_location_keys_for_target, get_secret_values, load_config
 from cwa import CWAClient
 from decision import guarded_decision
 from reliability import (
@@ -548,16 +548,6 @@ class WeatherCollectorService:
             allowed_station_roles=self.config.pairing_allowed_station_roles,
         )
         expected_locations = expected_location_keys_for_target(self.config.target, self.config.pairing_location_station_map)
-        expected_pairings = {
-            model: {
-                loc: tuple(
-                    sid for sid, meta in station_meta_map.items()
-                    if not loc.startswith("township:") or meta.get("town") == self.config.target.town
-                )
-                for loc in expected_locations
-            }
-            for model in DEFAULT_EXPECTED_MODELS
-        }
         return run_backtest_report(
             case_id=self.config.target.case_id,
             window_start=self.config.window_start,
@@ -574,7 +564,7 @@ class WeatherCollectorService:
             expected_station_ids=(),
             expected_models=DEFAULT_EXPECTED_MODELS,
             expected_location_keys=expected_locations,
-            expected_pairings=expected_pairings,
+            expected_pairings=DEFAULT_EXPECTED_PAIRINGS,
         )
 
 
