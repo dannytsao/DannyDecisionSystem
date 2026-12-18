@@ -671,6 +671,7 @@ def evaluate_decision_outcomes(
     decisions: List[Dict[str, Any]],
     verified_outcomes: Optional[Dict[str, str]] = None,
     window_start: Optional[str] = None,
+    case_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Evaluate preserved decisions against independent verified ground-truth outcomes (GO/NO-GO).
 
@@ -678,7 +679,8 @@ def evaluate_decision_outcomes(
     If no verified ground truth exists, hit/miss counts explicitly remain N/A.
     """
     outcomes = verified_outcomes or {}
-    total_decisions = len(decisions)
+    scoped_decisions = [dec for dec in decisions if case_id is None or dec.get("case_id") == case_id]
+    total_decisions = len(scoped_decisions)
     evaluated = 0
     hits = 0
     misses = 0
@@ -686,7 +688,7 @@ def evaluate_decision_outcomes(
     unverified = 0
     details: List[Dict[str, Any]] = []
 
-    for dec in decisions:
+    for dec in scoped_decisions:
         case_id = dec.get("case_id", "")
         decided_dt = parse_iso_timestamp(dec.get("decided_at"))
         window_start_dt = parse_iso_timestamp(window_start) if window_start else None
@@ -1129,7 +1131,9 @@ def run_backtest_report(
             "excluded_stations": model_excluded_stations,
         }
 
-    decision_eval = evaluate_decision_outcomes(decisions, verified_outcomes, window_start=window_start)
+    decision_eval = evaluate_decision_outcomes(
+        decisions, verified_outcomes, window_start=window_start, case_id=case_id
+    )
 
     observed_station_hours = sum(len(h) for h in obs_by_station.values())
 
@@ -1258,14 +1262,24 @@ def run_backtest_report(
         )
 
     decision_scoring: Dict[str, Any] = {"status": "N/A", "by_decision": {}}
+    seen_decision_ids: set[Any] = set()
     for decision in decisions:
         if decision.get("case_id") != case_id:
             continue
+        decision_id = decision.get("id")
+        duplicate_id = decision_id in seen_decision_ids
+        seen_decision_ids.add(decision_id)
+        decision_key = str(decision_id)
+        if decision_key in decision_scoring["by_decision"]:
+            suffix = 2
+            while f"{decision_key}#duplicate-{suffix}" in decision_scoring["by_decision"]:
+                suffix += 1
+            decision_key = f"{decision_key}#duplicate-{suffix}"
         cutoff = parse_iso_timestamp(decision.get("decided_at"))
-        if cutoff is None or decision.get("id") is None:
-            decision_scoring["by_decision"][str(decision.get("id"))] = {
-                "decision_id": decision.get("id"), "cutoff_decided_at": decision.get("decided_at"),
-                "invalid_decided_at": cutoff is None, "invalid_decision_id": decision.get("id") is None,
+        if cutoff is None or decision_id is None or duplicate_id:
+            decision_scoring["by_decision"][decision_key] = {
+                "decision_id": decision_id, "cutoff_decided_at": decision.get("decided_at"),
+                "invalid_decided_at": cutoff is None, "invalid_decision_id": decision_id is None or duplicate_id,
                 "status": "INVALID_DECISION_RECORD", "models": {},
             }
             continue
@@ -1284,12 +1298,12 @@ def run_backtest_report(
             expected_location_keys=expected_location_set, required_variables=required_var_set,
             expected_pairings=expected_pairings,
         )
-        decision_scoring["by_decision"][str(decision.get("id"))] = {
-            "decision_id": decision.get("id"), "cutoff_decided_at": decision.get("decided_at"),
+        decision_scoring["by_decision"][decision_key] = {
+            "decision_id": decision_id, "cutoff_decided_at": decision.get("decided_at"),
             "original_content_hash": decision.get("content_hash"), "record_type": "retrospective_scoring",
             "invalid_decided_at": False, "status": snap["status"], "models": snap["models"], "pass_gate": snap["pass_gate"],
         }
-    if decisions:
+    if decision_scoring["by_decision"]:
         decision_scoring["status"] = "PARTIAL" if any(
             item.get("invalid_decided_at") or item.get("status") != "PASS"
             for item in decision_scoring["by_decision"].values()

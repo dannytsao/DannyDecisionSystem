@@ -20,6 +20,7 @@ from backtest import (
     sanitize_location_key,
 )
 from config import load_config
+from reliability import compute_content_hash
 from decision import (
     CalibrationRequest,
     evaluate_calibration_guard,
@@ -1142,6 +1143,68 @@ class BacktestAndDecisionTests(unittest.TestCase):
                                   forecasts=[], decisions=[{"id": 7, "case_id": "BAD-TIME", "decided_at": "not-a-time"}])
         self.assertEqual(rep["decision_snapshot_scoring"]["status"], "PARTIAL")
         self.assertEqual(rep["decision_snapshot_scoring"]["by_decision"]["7"]["status"], "INVALID_DECISION_RECORD")
+
+    def test_original_immutable_decision_is_evaluated_with_valid_hash(self) -> None:
+        decision = {
+            "id": 8,
+            "case_id": "IMMUTABLE",
+            "policy_version": "wp08-v1",
+            "decided_at": "2026-12-14T19:00:00+08:00",
+            "window_start": "2026-12-14T20:00:00+08:00",
+            "window_end": "2026-12-14T21:00:00+08:00",
+            "decision": "GO",
+            "confidence": 0.8,
+            "disagreement_flag": False,
+            "evidence_refs": {"forecast": "f-1"},
+        }
+        decision["content_hash"] = compute_content_hash({
+            "case_id": decision["case_id"], "policy_version": decision["policy_version"],
+            "decided_at": decision["decided_at"], "window_start": decision["window_start"],
+            "window_end": decision["window_end"], "decision": decision["decision"],
+            "confidence": decision["confidence"], "disagreement_flag": False,
+            "evidence_refs": decision["evidence_refs"],
+        })
+        report = run_backtest_report(
+            case_id="IMMUTABLE", window_start=decision["window_start"], window_end=decision["window_end"],
+            expected_hours=[], observations=[], forecasts=[], decisions=[decision],
+            verified_outcomes={"IMMUTABLE": "FAVORABLE"},
+        )
+        evaluation = report["decision_evaluation"]
+        self.assertEqual(evaluation["hits"], 1)
+        record = evaluation["decision_records"][0]
+        self.assertEqual(record["record_type"], "original_immutable")
+        self.assertFalse(record["retrospective"])
+        self.assertTrue(record["content_hash_valid"])
+
+    def test_decision_snapshot_evidence_excludes_forecast_outside_expected_window(self) -> None:
+        report = run_backtest_report(
+            case_id="WINDOW", window_start="2026-12-14T20:00:00+08:00", window_end="2026-12-14T20:00:00+08:00",
+            expected_hours=["2026-12-14T20:00:00+08:00"], observations=[],
+            forecasts=[{"case_id": "WINDOW", "model": "m", "location_key": "station:S1",
+                        "valid_time": "2026-12-14T21:00:00+08:00", "acquired_at": "2026-12-14T03:00:00+00:00"}],
+            decisions=[{"id": 1, "case_id": "WINDOW", "decided_at": "2026-12-14T04:00:00+00:00"}],
+        )
+        self.assertEqual(report["decision_snapshot_evidence"][0]["selected_snapshot_count"], 0)
+
+    def test_missing_duplicate_ids_and_other_case_scoring_are_explicit(self) -> None:
+        invalid = run_backtest_report(
+            case_id="IDS", window_start="2026-12-14T20:00:00+08:00", window_end="2026-12-14T20:00:00+08:00",
+            expected_hours=[], observations=[], forecasts=[],
+            decisions=[{"case_id": "IDS", "decided_at": "2026-12-14T04:00:00+00:00"},
+                       {"id": 2, "case_id": "IDS", "decided_at": "2026-12-14T04:00:00+00:00"},
+                       {"id": 2, "case_id": "IDS", "decided_at": "2026-12-14T05:00:00+00:00"}],
+        )
+        scoring = invalid["decision_snapshot_scoring"]
+        self.assertEqual(scoring["status"], "PARTIAL")
+        self.assertEqual(scoring["by_decision"]["None"]["status"], "INVALID_DECISION_RECORD")
+        self.assertTrue(scoring["by_decision"]["2#duplicate-2"]["invalid_decision_id"])
+        other = run_backtest_report(
+            case_id="IDS", window_start="2026-12-14T20:00:00+08:00", window_end="2026-12-14T20:00:00+08:00",
+            expected_hours=[], observations=[], forecasts=[],
+            decisions=[{"id": 9, "case_id": "OTHER", "decided_at": "2026-12-14T04:00:00+00:00"}],
+        )
+        self.assertEqual(other["decision_snapshot_scoring"]["status"], "N/A")
+        self.assertEqual(other["decision_evaluation"]["decision_records"], [])
 
     def test_disjoint_model_location_station_pairings_can_pass(self) -> None:
         slots = ["2026-12-14T20:00:00+08:00"]
