@@ -52,6 +52,14 @@ Scope: `adapters/weather-collector/**` only. No modifications to DDS Runtime, LI
 
 ## Running Locally & Testing
 
+### 預判驗證迴圈
+
+`cases_cli.py create "拉拉山巴陵鐵塔" 2026-12-27 --gazetteer places.json` 會以自備地名表解析地點，拒絕找不到或歧義，不猜座標；測試可傳入 fixture 的 CWA Location 清單。`tick` 使用本機 `DDS_DATA_DIR` 的不可變 JSON 快照儲存，D-7、D-3、D-0 分別為 -168、-72、-8 小時；錯過時點標記 `LATE_CATCHUP` 或 `MISSED`，補抓不列入準時聚合。雲量沒有可配對的官方測站真值，評分一律 `N/A`，可另存使用者結果做事後補評。
+
+評分使用容忍範圍與加權規則（雲量 20%、降雨 0.5mm、風 1.5m/s、溫度 2°C、濕度 10%）；不足 30 個獨立、準時、完整案例時聚合狀態固定為 `INSUFFICIENT_CASES`，不宣稱達標，亦不自動改權重。檢討報告固定九段並可輸出 JSON/Markdown。
+
+本機排程可使用 `launchd/com.dds.weather-cases.tick.plist.example`（請改成絕對路徑）。備份工具目前只有 `cases_cli.py export`，輸出含雜湊的完整包；私有 repo 定期備份介面尚未接線，尚未使用 token 或網路寫入。Render 免費層的檔案系統會在重啟、部署或休眠喚醒後遺失，因此不能保證七天保存；需本機常駐、持久碟或日後經偉偉核准的備份接線。
+
 ```bash
 # Run unit, integration, redaction, and restart-persistence tests
 python3 -m unittest discover -s adapters/weather-collector/tests -v
