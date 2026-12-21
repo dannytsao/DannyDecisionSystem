@@ -59,8 +59,8 @@ class PrejudgmentLoopTests(unittest.TestCase):
         self.assertEqual(variable_score(2.0,2.0),100.0); self.assertEqual(variable_score(6.0,2.0),0.0); self.assertEqual(variable_score(4.0,2.0),50.0)
         f={"variables":{"cloud_cover_pct":20,"precipitation_mm":1.0,"wind_speed_ms":3.0,"temperature_c":14.0,"relative_humidity_pct":70.0}}
         o={"variables":{"cloud_cover_pct":20,"precipitation_mm":1.5,"wind_speed_ms":4.5,"temperature_c":16.0,"relative_humidity_pct":80.0}}
-        r=score_pairs([f],[o]); self.assertEqual(r["variables"]["cloud_cover_pct"]["score"],100.0); self.assertEqual(r["variables"]["precipitation_mm"]["score"],100.0); self.assertAlmostEqual(r["weight_coverage"],1.0)
-        r2=score_pairs([{"variables":{k:v for k,v in f["variables"].items() if k!="cloud_cover_pct"}}],[o]); self.assertIn("cloud_cover_pct",r2["unscored_variables"]); self.assertLess(r2["weight_coverage"],1.0)
+        r=score_pairs([f],[o]); self.assertEqual(r["cloud_cover"]["status"],"N/A"); self.assertEqual(r["variables"]["precipitation_mm"]["score"],100.0); self.assertAlmostEqual(r["weight_coverage"],1.0)
+        r2=score_pairs([{"variables":{k:v for k,v in f["variables"].items() if k not in ("cloud_cover_pct","precipitation_mm")}}],[o]); self.assertIn("cloud_cover_pct",r2["unscored_variables"]); self.assertLess(r2["weight_coverage"],1.0)
 
     def test_integrity_reverse_probe_and_fixed_review_sections(self):
         with tempfile.TemporaryDirectory() as d:

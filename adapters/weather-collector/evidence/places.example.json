@@ -3,15 +3,16 @@
     {
       "name": "拉拉山巴陵鐵塔",
       "aliases": ["拉拉山巴陵鐵塔"],
-      "latitude": null,
-      "longitude": null,
-      "coordinates_status": "待偉偉確認",
-      "elevation_m": null,
+      "latitude": 24.684583,
+      "longitude": 121.395250,
+      "coordinates_status": "CONFIRMED_PUBLIC",
+      "elevation_m": 1314,
       "county": "桃園市",
       "town": "復興區",
-      "township_geocode": "待偉偉確認",
-      "source": "USER_PROVIDED_PENDING_CONFIRMATION",
-      "license_note": "User-provided entry; no coordinate is asserted by this repository."
+      "township_geocode": "10004070",
+      "source": "Wikipedia; OpenStreetMap",
+      "confirmed_by": "偉偉",
+      "license_note": "Public coordinates supplied and confirmed by 偉偉; online verification in this offline run is not performed."
     }
   ]
 }

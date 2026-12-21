@@ -54,7 +54,7 @@ Scope: `adapters/weather-collector/**` only. No modifications to DDS Runtime, LI
 
 ### 預判驗證迴圈
 
-`cases_cli.py create "拉拉山巴陵鐵塔" 2026-12-27 --gazetteer places.json` 會以自備地名表解析地點，拒絕找不到或歧義，不猜座標；`evidence/places.example.json` 是欄位完整但座標標為「待偉偉確認」的範例，不能當真實座標。測試以明確 `FIXTURE_ONLY` 座標與 CWA Location 清單證明流程。`tick` 可經 `DDS_CAPTURE_FIXTURE` 注入離線預報 client，快照包含五項變數與 WP-08 GO/HOLD/NO-GO 決策；D-7、D-3、D-0 分別為 -168、-72、-8 小時，錯過時點標記 `LATE_CATCHUP` 或 `MISSED`，補抓不列入準時聚合。
+`cases_cli.py create "拉拉山巴陵鐵塔" 2026-12-27 --gazetteer evidence/places.example.json --stations stations.json --data-dir data` 會以自備地名表解析已由偉偉確認的公開座標（Wikipedia/OpenStreetMap，線上重查仍未驗證），並以注入的站點 fixture 選代表站；缺站點時不會偽造代表站。`tick` 可經 `DDS_CAPTURE_FIXTURE` 注入離線預報 client，快照包含五項變數與 WP-08 GO/HOLD/NO-GO 決策；D-7、D-3、D-0 分別為 -168、-72、-8 小時，錯過時點標記 `LATE_CATCHUP` 或 `MISSED`，補抓不列入準時聚合。
 
 窗口結束後可用 `cases_cli.py compare CASE --observations evidence/prejudgment_observations_fixture.json` 執行離線比對，再用 `review` 產生固定九段 JSON/Markdown 檢討。若 forecast rows 帶有 WP-07 的 case/model/location/valid_time 欄位，compare 會保留 `run_backtest_report` 的嚴格配對報告；缺觀測或預報時回 `INCOMPLETE`，絕不以預報代替觀測。雲量沒有可配對的官方測站真值，評分一律 `N/A`，可另存使用者結果做事後補評。
 

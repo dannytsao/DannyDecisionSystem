@@ -621,10 +621,10 @@ def make_handler(service: WeatherCollectorService):
                 if len(parts) >= 2:
                     case_id = parts[1]
                     try:
-                        if len(parts) == 2: return self.send_json(200, service.case_store.get_spec(case_id))
+                        if len(parts) == 2: return self.send_json(200, service.case_store.public_spec(case_id))
                         if parts[2] == "snapshots": return self.send_json(200, {"snapshots": service.case_store.list(case_id)})
-                        if parts[2] == "export": return self.send_json(200, {"spec": service.case_store.get_spec(case_id), "snapshots":[service.case_store.get(case_id+":"+s) for s in service.case_store.list(case_id)], "events":service.case_store.read_events(case_id)})
-                    except (KeyError, FileNotFoundError): return self.send_json(404, {"error":"case not found"})
+                        if parts[2] == "export": return self.send_json(200, {"spec": service.case_store.public_spec(case_id), "snapshots":[service.case_store.get(case_id+":"+s) for s in service.case_store.list(case_id)], "events":service.case_store.read_events(case_id)})
+                    except (KeyError, FileNotFoundError, ValueError): return self.send_json(404, {"error":"case not found"})
             if path == "/health":
                 return self.send_json(
                     200,

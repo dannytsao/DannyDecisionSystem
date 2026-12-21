@@ -1,3 +1,3 @@
 # 預判評分定義
 
-逐小時配對計算 MAE 與 bias；單變數容忍範圍內得 100，超出後線性下降，`3×tol` 得 0。加權總分只對有觀測的變數正規化，雲量沒有可配對真值時固定 `N/A`，權重覆蓋率低於 0.70 標記 `INCOMPLETE`。`LATE_CATCHUP` 可產生分數但永遠不列入準時目標聚合；聚合少於 30 個獨立案例固定 `INSUFFICIENT_CASES`。
+逐小時以 valid_time 與 location/station identity 配對計算 MAE 與 bias；CWA 哨兵值、NaN、inf 會排除。雲量依方案 A 永遠不進官方分數，標 `N/A`；其餘降水、風速、溫度、濕度四變數以 100% 作分母，覆蓋率低於 0.70 標記 `INCOMPLETE`。單變數容忍範圍內得 100，超出後線性下降，`3×tol` 得 0。`LATE_CATCHUP` 可產生分數但永遠不列入準時目標聚合；只計 ON_TIME 且 COMPLETE、同地點相隔至少 72 小時的獨立案例，聚合少於 30 固定 `INSUFFICIENT_CASES`。

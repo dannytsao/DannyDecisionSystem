@@ -29,7 +29,10 @@ def capture_snapshot(spec: Mapping[str, Any], slot: str, captured_at: datetime, 
     variables = dict(payload.get("variables") or {})
     for name in REQUIRED_VARIABLES: variables.setdefault(name, None)
     if not rows and any(value is not None for value in variables.values()):
-        rows = [{"case_id": spec["case_id"], "model": "fixture_ensemble", "location_key": "case:" + spec["case_id"] + ":fixture", "valid_time": spec["window_start"], "variables": dict(variables)}]
+        row = {"case_id": spec["case_id"], "model": "fixture_ensemble", "location_key": "case:" + spec["case_id"] + ":fixture", "valid_time": spec["window_start"], "variables": dict(variables)}
+        stations = spec.get("representative_stations") or []
+        if stations: row["station_id"] = stations[0].get("station_id")
+        rows = [row]
     models = payload.get("models") or {}
     model_clouds = {name: [r.get("variables", {}).get("cloud_cover_pct") for r in series] for name, series in models.items()}
     expected_hours = int(payload.get("expected_hours") or max([len(x) for x in model_clouds.values()] or [1]))
