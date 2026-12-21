@@ -1,0 +1,12 @@
+# Local runtime data, SQLite persistence, raw media caches, and private POI configs
+data/
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.private.json
+.env
+.env.*
+__pycache__/
+*.pyc

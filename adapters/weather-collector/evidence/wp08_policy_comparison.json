@@ -1,0 +1,95 @@
+{
+  "all_cases_passed": true,
+  "calibration_guard_check": {
+    "active_weights": {
+      "ecmwf_ifs025": 0.5,
+      "gfs_seamless": 0.5
+    },
+    "allowed": false,
+    "independent_case_count": 1,
+    "note": "Calibration blocked: 1 < 30 independent validated cases. Preserving default equal weights.",
+    "required_minimum_cases": 30,
+    "status": "BLOCKED_INSUFFICIENT_EVIDENCE"
+  },
+  "cases": [
+    {
+      "baseline_decision": "GO",
+      "case_id": "SYNTH-IND-01-MISSING-OBS",
+      "description": "Forecasts look clear (15%), but station observations are missing/stale.",
+      "disagreement_flag": false,
+      "disagreement_reasons": [],
+      "guarded_confidence": "LOW",
+      "guarded_decision": "HOLD-DATA",
+      "hold_reasons": [
+        "missing_or_stale_station_observations"
+      ],
+      "matches_expected": true
+    },
+    {
+      "baseline_decision": "BORDERLINE",
+      "case_id": "SYNTH-IND-02-MODEL-DISAGREEMENT",
+      "description": "GFS predicts clear (10%) while ECMWF predicts overcast (75%), spread=65%.",
+      "disagreement_flag": true,
+      "disagreement_reasons": [
+        "nwp_cloud_spread_high:65.0pct>=30.0pct"
+      ],
+      "guarded_confidence": "LOW",
+      "guarded_decision": "HOLD-DATA",
+      "hold_reasons": [],
+      "matches_expected": true
+    },
+    {
+      "baseline_decision": "GO",
+      "case_id": "SYNTH-IND-03-CWA-NWP-CONFLICT",
+      "description": "NWP says clear (20%) while CWA township forecast reports overcast/rain.",
+      "disagreement_flag": true,
+      "disagreement_reasons": [
+        "cwa_overcast_vs_nwp_clear:nwp_cloud=21.0pct"
+      ],
+      "guarded_confidence": "LOW",
+      "guarded_decision": "BORDERLINE",
+      "hold_reasons": [],
+      "matches_expected": true
+    },
+    {
+      "baseline_decision": "GO",
+      "case_id": "SYNTH-IND-04-AGREED-CLEAR",
+      "description": "Fresh station obs + both GFS (12%) & ECMWF (18%) agree clear + CWA clear.",
+      "disagreement_flag": false,
+      "disagreement_reasons": [],
+      "guarded_confidence": "MEDIUM",
+      "guarded_decision": "GO",
+      "hold_reasons": [],
+      "matches_expected": true
+    },
+    {
+      "baseline_decision": "NO-GO",
+      "case_id": "SYNTH-IND-05-AGREED-OVERCAST",
+      "description": "Fresh station obs + both GFS (85%) & ECMWF (90%) agree overcast + CWA overcast.",
+      "disagreement_flag": false,
+      "disagreement_reasons": [],
+      "guarded_confidence": "MEDIUM",
+      "guarded_decision": "NO-GO",
+      "hold_reasons": [],
+      "matches_expected": true
+    },
+    {
+      "baseline_decision": "GO",
+      "case_id": "SYNTH-IND-06-PARTIAL-COVERAGE",
+      "description": "Target window only has 4/10 hours due to forecast rollover (like BT-0001 live probe).",
+      "disagreement_flag": false,
+      "disagreement_reasons": [],
+      "guarded_confidence": "LOW",
+      "guarded_decision": "HOLD-DATA",
+      "hold_reasons": [
+        "insufficient_coverage:gfs_seamless:4/10",
+        "insufficient_coverage:ecmwf_ifs025:4/10",
+        "no_valid_fresh_forecast_models"
+      ],
+      "matches_expected": true
+    }
+  ],
+  "generated_at": "2026-12-15T02:38:39.819221+00:00",
+  "note": "Offline independent synthetic test cases verifying HOLD-DATA, disagreement detection, and calibration guard. Not a claim of live accuracy.",
+  "schema": "dds.weather.policy_comparison.v1"
+}

@@ -1,0 +1,57 @@
+{
+  "accuracy_claim_policy": "No regional agreement or unvalidated accuracy claims are emitted; missing evidence returns explicit N/A.",
+  "case_id": "DDS-ASTRO-BT-0001",
+  "decision_evaluation": {
+    "decision_records": [
+      {
+        "case_id": "DDS-ASTRO-BT-0001",
+        "decided_at": "2026-12-15T02:38:29.772318+00:00",
+        "decision_id": 1,
+        "evaluation": "HELD_FOR_DATA",
+        "ground_truth": "UNKNOWN",
+        "original_decision": "HOLD-DATA",
+        "policy_version": "dds.weather.guarded.v1"
+      }
+    ],
+    "evaluated_decisions": 0,
+    "hit_rate_pct": "N/A",
+    "hits": "N/A",
+    "hold_data_count": 1,
+    "misses": "N/A",
+    "total_preserved_decisions": 1,
+    "unverified_count": 0
+  },
+  "expected_hours_count": 10,
+  "generated_at": "2026-12-15T02:38:39.818668+00:00",
+  "missing_evidence_reasons": [
+    "Zero validated station observations available in target window (see missing_observation_statuses / CWA publication delay).",
+    "Zero pre-event forecast snapshots persisted before valid_time (ephemeral pilot cache lost pre-event snapshots prior to WP-04)."
+  ],
+  "missing_observation_statuses": {
+    "MISSING_PUBLICATION_DELAY": 30
+  },
+  "models": {
+    "ecmwf_ifs025": {
+      "by_station": {},
+      "expected_hours": 10,
+      "forecast_coverage_pct": 0.0,
+      "pre_event_forecast_hours": 0,
+      "rejected_post_event_hours": 10
+    },
+    "gfs_seamless": {
+      "by_station": {},
+      "expected_hours": 10,
+      "forecast_coverage_pct": 0.0,
+      "pre_event_forecast_hours": 0,
+      "rejected_post_event_hours": 10
+    }
+  },
+  "observed_station_count": 0,
+  "observed_station_hours": 0,
+  "require_pre_event_forecast": true,
+  "schema": "dds.weather.backtest.v1",
+  "status": "PARTIAL",
+  "total_paired_variable_samples": 0,
+  "window_end": "2026-12-15T05:00:00+08:00",
+  "window_start": "2026-12-14T20:00:00+08:00"
+}

@@ -1,0 +1,107 @@
+{
+  "captured_at": "2026-12-15T02:38:39.807866+00:00",
+  "products": {
+    "O-B0028-003": {
+      "acquired_at": "2026-12-15T02:38:28.516608+00:00",
+      "artifact_filename": "O-B0028-003_2026-12-15T102000_p0800_ab4ad166adcb.jpg",
+      "byte_size": 28409,
+      "content_type": "binary/octet-stream",
+      "dataset_id": "O-B0028-003",
+      "freshness": {
+        "age_seconds": 1108.5,
+        "fresh": true,
+        "max_age_seconds": 3600,
+        "reason": "ok"
+      },
+      "geo_info": {
+        "LatitudeRange": "19.100625745-28.29937425",
+        "LongitudeRange": "115.976888855-126.02300114"
+      },
+      "height": 400,
+      "http_status": 200,
+      "image_format": "JPEG",
+      "inference": {
+        "cloud_cover_estimate_pct": "N/A",
+        "kind": "UNVERIFIED_INFERENCE",
+        "note": "Original official satellite image and ObsTime verified; pixel-to-cloud inference is NOT performed automatically and must not be treated as station observation.",
+        "requires_human_or_calibrated_visual_review": true
+      },
+      "issue_time": "2026-12-15T10:36:36+08:00",
+      "last_modified": "Tue, 15 Dec 2026 02:36:57 GMT",
+      "meta_error": null,
+      "obs_time": "2026-12-15T10:20:00+08:00",
+      "payload_sha256": "ab4ad166adcba069d35bf1058e6c503d8345f6c9f8c2529d474b4d5821e68ac5",
+      "product_desc": "台灣紅外線彩色衛星雲圖",
+      "product_name": "taiwan_ir_color",
+      "quality": {
+        "byte_size": 28409,
+        "compression_ratio": 0.999,
+        "decoder": "stdlib",
+        "dimensions": [
+          400,
+          400
+        ],
+        "format": "JPEG",
+        "pixel_stddev": null,
+        "reason": "ok",
+        "valid": true
+      },
+      "source": "cwa_s3_satellite",
+      "status": "PASS",
+      "url": "https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Observation/O-B0028-003.jpg",
+      "width": 400
+    },
+    "O-B0032-004": {
+      "acquired_at": "2026-12-15T02:38:29.765878+00:00",
+      "artifact_filename": "O-B0032-004_2026-12-15T101000_p0800_05da8c8d333e.jpg",
+      "byte_size": 633752,
+      "content_type": "binary/octet-stream",
+      "dataset_id": "O-B0032-004",
+      "freshness": {
+        "age_seconds": 1709.8,
+        "fresh": true,
+        "max_age_seconds": 3600,
+        "reason": "ok"
+      },
+      "geo_info": {
+        "LatitudeRange": "0.0-50.0",
+        "LongitudeRange": "102.0-155.0"
+      },
+      "height": 1200,
+      "http_status": 200,
+      "image_format": "JPEG",
+      "inference": {
+        "cloud_cover_estimate_pct": "N/A",
+        "kind": "UNVERIFIED_INFERENCE",
+        "note": "Original official satellite image and ObsTime verified; pixel-to-cloud inference is NOT performed automatically and must not be treated as station observation.",
+        "requires_human_or_calibrated_visual_review": true
+      },
+      "issue_time": "2026-12-15T10:27:14+08:00",
+      "last_modified": "Tue, 15 Dec 2026 02:27:27 GMT",
+      "meta_error": null,
+      "obs_time": "2026-12-15T10:10:00+08:00",
+      "payload_sha256": "05da8c8d333eec6751142d471ebd36488c1627b8825318ab58a6e1c344e643a5",
+      "product_desc": "高解析東亞紅外線色調強化衛星雲圖",
+      "product_name": "east_asia_hi_res_enhanced_ir",
+      "quality": {
+        "byte_size": 633752,
+        "compression_ratio": 0.998,
+        "decoder": "stdlib",
+        "dimensions": [
+          1200,
+          1200
+        ],
+        "format": "JPEG",
+        "pixel_stddev": null,
+        "reason": "ok",
+        "valid": true
+      },
+      "source": "cwa_s3_satellite",
+      "status": "PASS",
+      "url": "https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Observation/O-B0032-004.jpg",
+      "width": 1200
+    }
+  },
+  "schema": "dds.weather.wp05_satellite.v1",
+  "status": "PASS"
+}

@@ -1,0 +1,505 @@
+{
+  "captured_at": "2026-12-15T02:38:29.776343+00:00",
+  "excluded_sensor_offline_nearby": [
+    {
+      "data_status": "MISSING_SENSOR",
+      "distance_km": 12.85,
+      "elevation_diff_m": 233.0,
+      "station_id": "C2FA00",
+      "station_name": "烏石坑"
+    }
+  ],
+  "pilot_comparison_note": "PR #9 pilot used approximate valley coordinates (24.42, 120.87, DEM 282m) with manual 754m override, which is ~5.4 km away and ~447 m lower in DEM terrain than the mid-elevation hillside target (~730-754m).",
+  "schema": "dds.weather.wp02_station_selection.v1",
+  "selected_stations": [
+    {
+      "abs_elevation_diff_m": 100.0,
+      "available_variables": [
+        "air_pressure_hpa",
+        "precipitation_mm",
+        "relative_humidity_pct",
+        "temperature_c",
+        "weather_text",
+        "wind_direction_deg",
+        "wind_speed_ms"
+      ],
+      "county": "苗栗縣",
+      "data_status": "OBSERVED",
+      "dataset_id": "O-A0001-001",
+      "distance_km": 8.35,
+      "elevation_diff_m": 100.0,
+      "latest_sample": {
+        "air_pressure_hpa": 926.4,
+        "gust_speed_ms": null,
+        "precipitation_mm": 0.0,
+        "relative_humidity_pct": 99.0,
+        "sunshine_duration_hr": null,
+        "temperature_c": 15.4,
+        "visibility_desc": null,
+        "weather_text": "晴",
+        "wind_direction_deg": 0.0,
+        "wind_speed_ms": 0.0
+      },
+      "missing_variables": [
+        "gust_speed_ms",
+        "sunshine_duration_hr",
+        "visibility_desc"
+      ],
+      "obs_time": "2026-12-15T10:00:00+08:00",
+      "selection_role": "primary_elevation_match",
+      "station_alt_m": 850.0,
+      "station_id": "C0E610",
+      "station_lat": 24.45127,
+      "station_lon": 120.93019,
+      "station_name": "馬都安",
+      "terrain_match_score": 9.35,
+      "town": "泰安鄉"
+    },
+    {
+      "abs_elevation_diff_m": 464.0,
+      "available_variables": [
+        "air_pressure_hpa",
+        "precipitation_mm",
+        "relative_humidity_pct",
+        "temperature_c",
+        "weather_text",
+        "wind_direction_deg",
+        "wind_speed_ms"
+      ],
+      "county": "苗栗縣",
+      "data_status": "OBSERVED",
+      "dataset_id": "O-A0001-001",
+      "distance_km": 5.51,
+      "elevation_diff_m": -464.0,
+      "latest_sample": {
+        "air_pressure_hpa": 988.6,
+        "gust_speed_ms": null,
+        "precipitation_mm": 0.0,
+        "relative_humidity_pct": 68.0,
+        "sunshine_duration_hr": null,
+        "temperature_c": 19.2,
+        "visibility_desc": null,
+        "weather_text": "晴",
+        "wind_direction_deg": 340.0,
+        "wind_speed_ms": 2.0
+      },
+      "missing_variables": [
+        "gust_speed_ms",
+        "sunshine_duration_hr",
+        "visibility_desc"
+      ],
+      "obs_time": "2026-12-15T10:00:00+08:00",
+      "selection_role": "nearest_geographic_station",
+      "station_alt_m": 286.0,
+      "station_id": "K2E710",
+      "station_lat": 24.42286,
+      "station_lon": 120.87183,
+      "station_name": "苗改生物防治研究中心",
+      "terrain_match_score": 10.15,
+      "town": "大湖鄉"
+    },
+    {
+      "abs_elevation_diff_m": 268.0,
+      "available_variables": [
+        "air_pressure_hpa",
+        "precipitation_mm",
+        "relative_humidity_pct",
+        "temperature_c",
+        "weather_text",
+        "wind_direction_deg",
+        "wind_speed_ms"
+      ],
+      "county": "臺中市",
+      "data_status": "OBSERVED",
+      "dataset_id": "O-A0001-001",
+      "distance_km": 7.45,
+      "elevation_diff_m": 268.0,
+      "latest_sample": {
+        "air_pressure_hpa": 907.4,
+        "gust_speed_ms": null,
+        "precipitation_mm": 0.0,
+        "relative_humidity_pct": 66.0,
+        "sunshine_duration_hr": null,
+        "temperature_c": 21.0,
+        "visibility_desc": null,
+        "weather_text": "晴",
+        "wind_direction_deg": 210.0,
+        "wind_speed_ms": 1.3
+      },
+      "missing_variables": [
+        "gust_speed_ms",
+        "sunshine_duration_hr",
+        "visibility_desc"
+      ],
+      "obs_time": "2026-12-15T10:00:00+08:00",
+      "selection_role": "flanking_reference",
+      "station_alt_m": 1018.0,
+      "station_id": "C2F990",
+      "station_lat": 24.32246,
+      "station_lon": 120.93682,
+      "station_name": "摩天嶺",
+      "terrain_match_score": 10.13,
+      "town": "和平區"
+    },
+    {
+      "abs_elevation_diff_m": 201.0,
+      "available_variables": [
+        "air_pressure_hpa",
+        "precipitation_mm",
+        "relative_humidity_pct",
+        "temperature_c",
+        "weather_text",
+        "wind_direction_deg",
+        "wind_speed_ms"
+      ],
+      "county": "苗栗縣",
+      "data_status": "OBSERVED",
+      "dataset_id": "O-A0001-001",
+      "distance_km": 9.83,
+      "elevation_diff_m": -201.0,
+      "latest_sample": {
+        "air_pressure_hpa": 957.8,
+        "gust_speed_ms": null,
+        "precipitation_mm": 0.0,
+        "relative_humidity_pct": 74.0,
+        "sunshine_duration_hr": null,
+        "temperature_c": 19.6,
+        "visibility_desc": null,
+        "weather_text": "晴",
+        "wind_direction_deg": 20.0,
+        "wind_speed_ms": 1.9
+      },
+      "missing_variables": [
+        "gust_speed_ms",
+        "sunshine_duration_hr",
+        "visibility_desc"
+      ],
+      "obs_time": "2026-12-15T10:00:00+08:00",
+      "selection_role": "flanking_reference",
+      "station_alt_m": 549.0,
+      "station_id": "C2E990",
+      "station_lat": 24.30201,
+      "station_lon": 120.8574,
+      "station_name": "新坪頂",
+      "terrain_match_score": 11.84,
+      "town": "卓蘭鎮"
+    },
+    {
+      "abs_elevation_diff_m": 578.0,
+      "available_variables": [
+        "air_pressure_hpa",
+        "precipitation_mm",
+        "relative_humidity_pct",
+        "temperature_c",
+        "weather_text",
+        "wind_direction_deg",
+        "wind_speed_ms"
+      ],
+      "county": "苗栗縣",
+      "data_status": "OBSERVED",
+      "dataset_id": "O-A0001-001",
+      "distance_km": 8.81,
+      "elevation_diff_m": 578.0,
+      "latest_sample": {
+        "air_pressure_hpa": 873.8,
+        "gust_speed_ms": null,
+        "precipitation_mm": 0.0,
+        "relative_humidity_pct": 77.0,
+        "sunshine_duration_hr": null,
+        "temperature_c": 17.8,
+        "visibility_desc": null,
+        "weather_text": "晴",
+        "wind_direction_deg": 292.0,
+        "wind_speed_ms": 0.4
+      },
+      "missing_variables": [
+        "gust_speed_ms",
+        "sunshine_duration_hr",
+        "visibility_desc"
+      ],
+      "obs_time": "2026-12-15T10:00:00+08:00",
+      "selection_role": "flanking_reference",
+      "station_alt_m": 1328.0,
+      "station_id": "C0E950",
+      "station_lat": 24.39792,
+      "station_lon": 120.98599,
+      "station_name": "松安",
+      "terrain_match_score": 14.59,
+      "town": "泰安鄉"
+    },
+    {
+      "abs_elevation_diff_m": 406.0,
+      "available_variables": [
+        "air_pressure_hpa",
+        "precipitation_mm",
+        "relative_humidity_pct",
+        "temperature_c",
+        "weather_text",
+        "wind_direction_deg",
+        "wind_speed_ms"
+      ],
+      "county": "苗栗縣",
+      "data_status": "OBSERVED",
+      "dataset_id": "O-A0001-001",
+      "distance_km": 10.87,
+      "elevation_diff_m": -406.0,
+      "latest_sample": {
+        "air_pressure_hpa": 978.8,
+        "gust_speed_ms": null,
+        "precipitation_mm": 0.0,
+        "relative_humidity_pct": 70.0,
+        "sunshine_duration_hr": null,
+        "temperature_c": 20.3,
+        "visibility_desc": null,
+        "weather_text": "晴",
+        "wind_direction_deg": 59.0,
+        "wind_speed_ms": 1.7
+      },
+      "missing_variables": [
+        "gust_speed_ms",
+        "sunshine_duration_hr",
+        "visibility_desc"
+      ],
+      "obs_time": "2026-12-15T10:00:00+08:00",
+      "selection_role": "flanking_reference",
+      "station_alt_m": 344.0,
+      "station_id": "C0E791",
+      "station_lat": 24.31256,
+      "station_lon": 120.82436,
+      "station_name": "卓蘭",
+      "terrain_match_score": 14.93,
+      "town": "卓蘭鎮"
+    },
+    {
+      "abs_elevation_diff_m": 110.0,
+      "available_variables": [
+        "air_pressure_hpa",
+        "precipitation_mm",
+        "relative_humidity_pct",
+        "temperature_c",
+        "weather_text",
+        "wind_direction_deg",
+        "wind_speed_ms"
+      ],
+      "county": "苗栗縣",
+      "data_status": "OBSERVED",
+      "dataset_id": "O-A0001-001",
+      "distance_km": 14.0,
+      "elevation_diff_m": -110.0,
+      "latest_sample": {
+        "air_pressure_hpa": 948.2,
+        "gust_speed_ms": null,
+        "precipitation_mm": 0.0,
+        "relative_humidity_pct": 77.0,
+        "sunshine_duration_hr": null,
+        "temperature_c": 18.1,
+        "visibility_desc": null,
+        "weather_text": "晴",
+        "wind_direction_deg": 20.0,
+        "wind_speed_ms": 2.5
+      },
+      "missing_variables": [
+        "gust_speed_ms",
+        "sunshine_duration_hr",
+        "visibility_desc"
+      ],
+      "obs_time": "2026-12-15T10:00:00+08:00",
+      "selection_role": "flanking_reference",
+      "station_alt_m": 640.0,
+      "station_id": "C2E980",
+      "station_lat": 24.50532,
+      "station_lon": 120.92302,
+      "station_name": "和興",
+      "terrain_match_score": 15.1,
+      "town": "獅潭鄉"
+    },
+    {
+      "abs_elevation_diff_m": 233.0,
+      "available_variables": [
+        "air_pressure_hpa",
+        "precipitation_mm",
+        "relative_humidity_pct",
+        "temperature_c",
+        "weather_text",
+        "wind_direction_deg",
+        "wind_speed_ms"
+      ],
+      "county": "臺中市",
+      "data_status": "OBSERVED",
+      "dataset_id": "O-A0001-001",
+      "distance_km": 14.73,
+      "elevation_diff_m": 233.0,
+      "latest_sample": {
+        "air_pressure_hpa": 911.8,
+        "gust_speed_ms": null,
+        "precipitation_mm": 0.5,
+        "relative_humidity_pct": 87.0,
+        "sunshine_duration_hr": null,
+        "temperature_c": 18.2,
+        "visibility_desc": null,
+        "weather_text": "晴",
+        "wind_direction_deg": 0.0,
+        "wind_speed_ms": 0.2
+      },
+      "missing_variables": [
+        "gust_speed_ms",
+        "sunshine_duration_hr",
+        "visibility_desc"
+      ],
+      "obs_time": "2026-12-15T10:00:00+08:00",
+      "selection_role": "flanking_reference",
+      "station_alt_m": 983.0,
+      "station_id": "C0F0C0",
+      "station_lat": 24.24852,
+      "station_lon": 120.90332,
+      "station_name": "中坑",
+      "terrain_match_score": 17.06,
+      "town": "和平區"
+    },
+    {
+      "abs_elevation_diff_m": 720.0,
+      "available_variables": [
+        "air_pressure_hpa",
+        "precipitation_mm",
+        "relative_humidity_pct",
+        "temperature_c",
+        "weather_text",
+        "wind_direction_deg",
+        "wind_speed_ms"
+      ],
+      "county": "苗栗縣",
+      "data_status": "OBSERVED",
+      "dataset_id": "O-A0001-001",
+      "distance_km": 30.56,
+      "elevation_diff_m": -720.0,
+      "latest_sample": {
+        "air_pressure_hpa": 1018.5,
+        "gust_speed_ms": null,
+        "precipitation_mm": 0.0,
+        "relative_humidity_pct": 66.0,
+        "sunshine_duration_hr": null,
+        "temperature_c": 20.4,
+        "visibility_desc": null,
+        "weather_text": "晴",
+        "wind_direction_deg": 40.0,
+        "wind_speed_ms": 6.7
+      },
+      "missing_variables": [
+        "gust_speed_ms",
+        "sunshine_duration_hr",
+        "visibility_desc"
+      ],
+      "obs_time": "2026-12-15T10:00:00+08:00",
+      "selection_role": "synoptic_archive_reference",
+      "station_alt_m": 30.0,
+      "station_id": "467280",
+      "station_lat": 24.64856,
+      "station_lon": 120.83183,
+      "station_name": "後龍",
+      "terrain_match_score": 37.76,
+      "town": "造橋鄉"
+    },
+    {
+      "abs_elevation_diff_m": 666.0,
+      "available_variables": [
+        "air_pressure_hpa",
+        "precipitation_mm",
+        "relative_humidity_pct",
+        "temperature_c",
+        "weather_text",
+        "wind_direction_deg",
+        "wind_speed_ms"
+      ],
+      "county": "臺中市",
+      "data_status": "OBSERVED",
+      "dataset_id": "O-A0001-001",
+      "distance_km": 34.17,
+      "elevation_diff_m": -666.0,
+      "latest_sample": {
+        "air_pressure_hpa": 1011.1,
+        "gust_speed_ms": null,
+        "precipitation_mm": 0.0,
+        "relative_humidity_pct": 63.0,
+        "sunshine_duration_hr": null,
+        "temperature_c": 21.4,
+        "visibility_desc": null,
+        "weather_text": "晴",
+        "wind_direction_deg": 330.0,
+        "wind_speed_ms": 1.6
+      },
+      "missing_variables": [
+        "gust_speed_ms",
+        "sunshine_duration_hr",
+        "visibility_desc"
+      ],
+      "obs_time": "2026-12-15T10:00:00+08:00",
+      "selection_role": "synoptic_archive_reference",
+      "station_alt_m": 84.0,
+      "station_id": "467490",
+      "station_lat": 24.14574,
+      "station_lon": 120.68408,
+      "station_name": "臺中",
+      "terrain_match_score": 40.83,
+      "town": "北區"
+    },
+    {
+      "abs_elevation_diff_m": 723.1,
+      "available_variables": [
+        "air_pressure_hpa",
+        "gust_speed_ms",
+        "precipitation_mm",
+        "relative_humidity_pct",
+        "temperature_c",
+        "weather_text",
+        "wind_direction_deg",
+        "wind_speed_ms"
+      ],
+      "county": "新竹縣",
+      "data_status": "OBSERVED",
+      "dataset_id": "O-A0001-001",
+      "distance_km": 51.07,
+      "elevation_diff_m": -723.1,
+      "latest_sample": {
+        "air_pressure_hpa": 1019.6,
+        "gust_speed_ms": 8.3,
+        "precipitation_mm": 0.0,
+        "relative_humidity_pct": 70.0,
+        "sunshine_duration_hr": null,
+        "temperature_c": 19.4,
+        "visibility_desc": null,
+        "weather_text": "多雲",
+        "wind_direction_deg": 10.0,
+        "wind_speed_ms": 1.3
+      },
+      "missing_variables": [
+        "sunshine_duration_hr",
+        "visibility_desc"
+      ],
+      "obs_time": "2026-12-15T10:00:00+08:00",
+      "selection_role": "synoptic_archive_reference",
+      "station_alt_m": 26.9,
+      "station_id": "467571",
+      "station_lat": 24.82858,
+      "station_lon": 121.01455,
+      "station_name": "新竹",
+      "terrain_match_score": 58.31,
+      "town": "竹北市"
+    }
+  ],
+  "selection_criteria": {
+    "max_local_distance_km": 20.0,
+    "sentinel_filtering": "Stations with all core sensors returning -99/-998/-999 are excluded from primary selection",
+    "terrain_score_formula": "distance_km + abs(elevation_diff_m) / 100.0"
+  },
+  "target_public": {
+    "case_id": "DDS-ASTRO-BT-0001",
+    "coord_precision": "public_rounded_region",
+    "county": "苗栗縣",
+    "elevation_m": 750.0,
+    "elevation_source": "Copernicus 90m DEM (729m) & local topographic reference (~750-754m)",
+    "latitude_rounded": 24.381,
+    "longitude_rounded": 120.901,
+    "region_label": "Miaoli Dahu mid-elevation hillside (~730-754m)",
+    "town": "大湖鄉"
+  }
+}
