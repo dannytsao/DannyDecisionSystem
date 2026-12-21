@@ -6,6 +6,7 @@ from urllib.request import Request, urlopen
 
 from app import WeatherCollectorService, create_server
 from cases import create_case
+import cases as cases_module
 from geo import GazetteerResolver
 from snapshots import FileSnapshotStore
 from scheduler import due_slots, tick
@@ -21,7 +22,7 @@ class P0P1Tests(unittest.TestCase):
     def test_ledger_snapshot_spec_and_rehash_tamper_all_fail(self):
         with tempfile.TemporaryDirectory() as d:
             st=FileSnapshotStore(d); st.put_spec(self.spec); snap={"case_id":self.spec["case_id"],"snapshot_id":self.spec["case_id"]+":D-7","slot":"D-7","variables":{"temperature_c":1}}; st.put_if_absent(snap)
-            ledger=Path(d)/"cases"/self.spec["case_id"]/"ledger.jsonl"; original=ledger.read_text(); ledger.write_text(""); self.assertFalse(st.verify_case(self.spec["case_id"])); ledger.write_text(original)
+            self.assertFalse(st.put_if_absent(snap)); ledger=Path(d)/"cases"/self.spec["case_id"]/"ledger.jsonl"; original=ledger.read_text(); ledger.write_text(""); self.assertFalse(st.verify_case(self.spec["case_id"])); ledger.write_text(original)
             path=Path(d)/"cases"/self.spec["case_id"]/"snapshots"/"D-7.json"; path.chmod(0o644); path.unlink(); self.assertFalse(st.verify_case(self.spec["case_id"]));
             st.put_if_absent(snap); path.chmod(0o644); data=json.loads(path.read_text()); data["variables"]["temperature_c"]=99; from reliability import compute_content_hash; data["content_hash"]=compute_content_hash({k:v for k,v in data.items() if k!="content_hash"}); path.write_text(json.dumps(data)); self.assertFalse(st.verify_case(self.spec["case_id"]))
     def test_score_alignment_sentinels_nan_and_linear_non_midpoint(self):
@@ -36,6 +37,12 @@ class P0P1Tests(unittest.TestCase):
         review=build_review(self.spec,[{"case_id":"x","status":"COMPLETE","variables":{"temperature_c":{"mae":3,"bias":1,"score":75}}}],outcomes={});
         for heading in ("誤差明細","錯最多的變數","模型比較","決策對錯","資料品質與缺口","改善建議","校準狀態"): self.assertIn(heading,review["markdown"])
         self.assertFalse(CalibrationAdvisor().advise([{"case_id":str(i),"status":"COMPLETE"} for i in range(29)])["weights_changed"])
+    def test_selection_mutation_is_detected(self):
+        original=cases_module.select_representative_stations
+        cases_module.select_representative_stations=lambda *a,**k:{"selected_stations":[]}
+        try:
+            with self.assertRaises(ValueError): create_case("拉拉山巴陵鐵塔","2026-12-27",gazetteer=GazetteerResolver(self.place),cwa_locations=[{"LocationName":"復興區","Geocode":"10004070"}],station_observations=[{"station_id":"S1","station_lat":24.684,"station_lon":121.395,"station_alt_m":1310,"data_status":"OBSERVED","variables":{}}])
+        finally: cases_module.select_representative_stations=original
     def test_timezone_missed_skip_and_repeat_tick(self):
         with tempfile.TemporaryDirectory() as d:
             st=FileSnapshotStore(d); st.put_spec(self.spec); ws=datetime.fromisoformat(self.spec["window_start"]); self.assertEqual(due_slots(self.spec,ws-timedelta(hours=168))[0][1].utcoffset(),timedelta(hours=8)); st.append_event(self.spec["case_id"],{"type":"SNAPSHOT_MISSED","snapshot_id":self.spec["case_id"]+":D-7"}); calls=[]; out=tick(self.spec,st,ws-timedelta(hours=167),lambda *a:calls.append(1) or {}); self.assertFalse(calls); self.assertEqual(out,[])
