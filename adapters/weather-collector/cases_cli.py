@@ -6,17 +6,34 @@ from datetime import datetime, timezone
 from pathlib import Path
 from cases import create_case
 from snapshots import FileSnapshotStore
+from scheduler import tick as scheduler_tick
+from capture import capture_snapshot, FixtureCaptureClient
+from compare import compare_case
+from review import build_review
 def main(argv=None):
     p=argparse.ArgumentParser(); sub=p.add_subparsers(dest="cmd",required=True)
     c=sub.add_parser("create"); c.add_argument("place"); c.add_argument("date"); c.add_argument("--gazetteer",required=True); c.add_argument("--cwa-locations",default="[]")
     s=sub.add_parser("show"); s.add_argument("case_id"); s.add_argument("--data-dir",default="data")
     t=sub.add_parser("tick"); t.add_argument("--data-dir",default="data"); t.add_argument("--now")
     e=sub.add_parser("export"); e.add_argument("case_id"); e.add_argument("--data-dir",default="data")
+    x=sub.add_parser("compare"); x.add_argument("case_id"); x.add_argument("--data-dir",default="data"); x.add_argument("--observations",required=True)
+    v=sub.add_parser("review"); v.add_argument("case_id"); v.add_argument("--data-dir",default="data"); v.add_argument("--observations",required=True)
     a=p.parse_args(argv); store=FileSnapshotStore(os.environ.get("DDS_DATA_DIR",getattr(a,"data_dir","data")))
     if a.cmd=="create":
         spec=create_case(a.place,a.date,gazetteer=__import__('geo').GazetteerResolver(a.gazetteer),cwa_locations=json.loads(a.cwa_locations)); store.put_spec(spec); print(json.dumps(spec,ensure_ascii=False,indent=2)); return 0
     if a.cmd=="show": print(json.dumps(store.get_spec(a.case_id),ensure_ascii=False,indent=2)); return 0
     if a.cmd=="export":
         out={"spec":store.get_spec(a.case_id),"snapshots":[store.get(a.case_id+":"+x) for x in store.list(a.case_id)],"events":store.read_events(a.case_id)}; print(json.dumps(out,ensure_ascii=False,indent=2)); return 0
-    if a.cmd=="tick": print(json.dumps({"status":"NO_CAPTURE_FUNCTION_CONFIGURED","now":a.now or datetime.now(timezone.utc).isoformat()},ensure_ascii=False)); return 0
+    if a.cmd=="tick":
+        fixture_path=os.environ.get("DDS_CAPTURE_FIXTURE")
+        if not fixture_path: print(json.dumps({"status":"NO_CAPTURE_FIXTURE_CONFIGURED","now":a.now or datetime.now(timezone.utc).isoformat()},ensure_ascii=False)); return 0
+        spec=store.get_spec(next(p.name for p in (store.root/"cases").iterdir() if p.is_dir()))
+        client=FixtureCaptureClient(json.loads(Path(fixture_path).read_text(encoding="utf-8")))
+        now=datetime.fromisoformat(a.now) if a.now else datetime.now(timezone.utc)
+        out=scheduler_tick(spec,store,now,lambda s,slot,at,timing:capture_snapshot(s,slot,at,client)); print(json.dumps(out,ensure_ascii=False,indent=2)); return 0
+    if a.cmd in ("compare", "review"):
+        spec=store.get_spec(a.case_id); snaps=[store.get(a.case_id+":"+x) for x in store.list(a.case_id)]
+        result=compare_case(spec,snaps,json.loads(Path(a.observations).read_text(encoding="utf-8")))
+        if a.cmd=="review": result=build_review(spec,result.get("scores",[]));
+        print(json.dumps(result,ensure_ascii=False,indent=2)); return 0
 if __name__=="__main__": raise SystemExit(main())

@@ -1,0 +1,17 @@
+{
+  "places": [
+    {
+      "name": "拉拉山巴陵鐵塔",
+      "aliases": ["拉拉山巴陵鐵塔"],
+      "latitude": null,
+      "longitude": null,
+      "coordinates_status": "待偉偉確認",
+      "elevation_m": null,
+      "county": "桃園市",
+      "town": "復興區",
+      "township_geocode": "待偉偉確認",
+      "source": "USER_PROVIDED_PENDING_CONFIRMATION",
+      "license_note": "User-provided entry; no coordinate is asserted by this repository."
+    }
+  ]
+}

@@ -9,6 +9,18 @@ from geo import ResolvedPlace, resolve_place
 from stations import select_representative_stations
 
 LEADS={"D-7":168,"D-3":72,"D-0":8}
+@dataclass(frozen=True)
+class CaseSpec:
+    case_id: str
+    place_query: str
+    target_date: str
+    window_start: str
+    window_end: str
+    resolved: dict[str, Any]
+    representative_stations: list[dict[str, Any]]
+    schedule: list[dict[str, Any]]
+    spec_hash: str = ""
+    def to_dict(self): return asdict(self)
 def _id(place,date): return "DDS-PJ-"+date.strftime("%Y%m%d")+"-"+hashlib.sha256(place.encode()).hexdigest()[:6]
 def create_case(place: str, target_date: str|datetime, *, gazetteer=None, online=None, elevation_provider=None, cwa_locations=None, station_observations: Optional[list[dict]] = None, window_start_hour=20, window_end_hour=5, case_id=None) -> dict[str,Any]:
     dt=datetime.fromisoformat(target_date) if isinstance(target_date,str) else target_date
