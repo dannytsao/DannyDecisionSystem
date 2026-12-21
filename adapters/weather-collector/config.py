@@ -12,12 +12,39 @@ import json
 import os
 from dataclasses import dataclass, asdict
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 
 DEFAULT_CASE_ID = "DDS-ASTRO-BT-0001"
+DEFAULT_REQUIRED_VARIABLES: Tuple[str, ...] = ("temperature_c", "relative_humidity_pct")
+DEFAULT_EXPECTED_MODELS: Tuple[str, ...] = ("cwa_F-D0047-013", "ecmwf_ifs025", "gfs_seamless")
+DEFAULT_EXPECTED_PAIRINGS = {
+    "ecmwf_ifs025": {"case:DDS-ASTRO-BT-0001:elev_750m": ("C0E610",)},
+    "gfs_seamless": {"case:DDS-ASTRO-BT-0001:elev_750m": ("C0E610",)},
+    "cwa_F-D0047-013": {"township:10005080:大湖鄉": ("K2E710",)},
+}
+
+
+def expected_location_keys_for_target(target: "TargetLocation", location_map: Optional[Dict[str, Tuple[str, ...]]] = None) -> Tuple[str, ...]:
+    """Return the configured forecast identities, never identities discovered from collected rows."""
+    keys = set((location_map or {}).keys())
+    keys.add(f"case:{target.case_id}:elev_{round(target.elevation_m)}m")
+    if target.town == DEFAULT_TOWN:
+        keys.add("township:10005080:大湖鄉")
+    return tuple(sorted(keys))
 DEFAULT_WINDOW_START = "2026-12-14T20:00:00+08:00"
 DEFAULT_WINDOW_END = "2026-12-15T05:00:00+08:00"
+
+# Documented, configurable WP-07 point-forecast pairing defaults (aligning with WP-02 elevation-band rules).
+# Override via DDS_PAIRING_MAX_DISTANCE_KM, DDS_PAIRING_MAX_ELEVATION_DIFF_M,
+# DDS_PAIRING_ALLOWED_ROLES, or DDS_PAIRING_LOCATION_STATION_MAP.
+DEFAULT_PAIRING_MAX_DISTANCE_KM = 15.0
+DEFAULT_PAIRING_MAX_ELEVATION_DIFF_M = 300.0
+DEFAULT_PAIRING_ALLOWED_ROLES: Tuple[str, ...] = (
+    "primary_elevation_match",
+    "nearest_geographic_station",
+    "flanking_reference",
+)
 
 # Public-safe anonymized regional reference (Miaoli Dahu mid-elevation hillside; ~100m rounded).
 # Exact private POI coordinates/elevation may be supplied via DDS_POI_CONFIG_PATH or env vars.
@@ -70,6 +97,10 @@ class CollectorConfig:
     refresh_interval_seconds: int
     cache_ttl_seconds: int
     user_agent: str
+    pairing_max_distance_km: float = DEFAULT_PAIRING_MAX_DISTANCE_KM
+    pairing_max_elevation_diff_m: float = DEFAULT_PAIRING_MAX_ELEVATION_DIFF_M
+    pairing_allowed_station_roles: Tuple[str, ...] = DEFAULT_PAIRING_ALLOWED_ROLES
+    pairing_location_station_map: Optional[Dict[str, Tuple[str, ...]]] = None
 
     def public_summary(self) -> Dict[str, Any]:
         return {
@@ -82,6 +113,14 @@ class CollectorConfig:
             "db_configured": True,
             "refresh_interval_seconds": self.refresh_interval_seconds,
             "cache_ttl_seconds": self.cache_ttl_seconds,
+            "backtest_pairing": {
+                "max_distance_km": self.pairing_max_distance_km,
+                "max_abs_elevation_diff_m": self.pairing_max_elevation_diff_m,
+                "allowed_station_roles": list(self.pairing_allowed_station_roles),
+                "location_station_map": {
+                    k: list(v) for k, v in sorted((self.pairing_location_station_map or {}).items())
+                },
+            },
         }
 
 
@@ -167,6 +206,30 @@ def load_config(
 
     cwa_key, cwa_env = get_cwa_api_key(source)
 
+    pairing_max_dist = float(
+        source.get("DDS_PAIRING_MAX_DISTANCE_KM", str(DEFAULT_PAIRING_MAX_DISTANCE_KM))
+    )
+    pairing_max_elev = float(
+        source.get("DDS_PAIRING_MAX_ELEVATION_DIFF_M", str(DEFAULT_PAIRING_MAX_ELEVATION_DIFF_M))
+    )
+    roles_raw = (source.get("DDS_PAIRING_ALLOWED_ROLES") or "").strip()
+    if roles_raw:
+        pairing_roles = tuple(r.strip() for r in roles_raw.split(",") if r.strip())
+    else:
+        pairing_roles = DEFAULT_PAIRING_ALLOWED_ROLES
+
+    pairing_map: Optional[Dict[str, Tuple[str, ...]]] = None
+    map_raw = (source.get("DDS_PAIRING_LOCATION_STATION_MAP") or "").strip()
+    if map_raw:
+        parsed_map = json.loads(map_raw)
+        if not isinstance(parsed_map, dict):
+            raise ValueError("DDS_PAIRING_LOCATION_STATION_MAP must be a JSON object mapping location_key -> station_ids")
+        pairing_map = {
+            str(k).strip(): tuple(str(s).strip() for s in (v or []) if str(s).strip())
+            for k, v in parsed_map.items()
+            if str(k).strip()
+        }
+
     return CollectorConfig(
         target=target,
         window_start=str(source.get("DDS_WINDOW_START", DEFAULT_WINDOW_START)),
@@ -180,4 +243,8 @@ def load_config(
         refresh_interval_seconds=int(source.get("DDS_REFRESH_INTERVAL_SECONDS", "1800")),
         cache_ttl_seconds=int(source.get("DDS_CACHE_TTL_SECONDS", "900")),
         user_agent="DDSWeatherCollector/0.2 (personal weather research)",
+        pairing_max_distance_km=pairing_max_dist,
+        pairing_max_elevation_diff_m=pairing_max_elev,
+        pairing_allowed_station_roles=pairing_roles,
+        pairing_location_station_map=pairing_map,
     )
