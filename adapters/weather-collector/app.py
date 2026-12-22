@@ -27,7 +27,7 @@ from urllib.parse import urlencode, urlparse
 from backfill import generate_expected_hourly_slots
 from backtest import PointPairingPolicy, run_backtest_report
 from config import CollectorConfig, DEFAULT_EXPECTED_MODELS, DEFAULT_EXPECTED_PAIRINGS, DEFAULT_REQUIRED_VARIABLES, expected_location_keys_for_target, get_secret_values, load_config
-from cwa import CWAClient
+from cwa import CWAClient, township_dataset_ids
 from decision import guarded_decision
 from reliability import (
     CooldownTracker,
@@ -42,6 +42,11 @@ from satellite import acquire_cwa_satellite
 from stations import select_representative_stations
 from storage import AppendOnlyStore
 from snapshots import FileSnapshotStore
+from cases import LEADS
+from scheduler import tick as scheduler_tick
+from capture import capture_snapshot
+from review import build_review
+from scoring import score_pairs
 
 TZ_TST = timezone(timedelta(hours=8))
 OPEN_METEO_BASE = "https://api.open-meteo.com/v1/forecast"
@@ -64,6 +69,20 @@ def _normalize_open_meteo_time(ts_str: str) -> str:
     if "+" in ts_str or ts_str.endswith("Z"):
         return ts_str
     return f"{ts_str}:00+08:00" if len(ts_str) == 16 else f"{ts_str}+08:00"
+
+
+def forecast_days_for_window(window_end: str, *, now: Optional[datetime] = None) -> int:
+    """Choose Open-Meteo horizon from the requested case window.
+
+    Open-Meteo accepts up to 16 days.  The lower bound keeps same-day cases
+    valid while the upper bound makes an unsupported request fail closed in
+    capture rather than silently using a seven-day response.
+    """
+    end = datetime.fromisoformat(window_end)
+    current = now or datetime.now(end.tzinfo or timezone.utc)
+    if current.tzinfo is None: current = current.replace(tzinfo=end.tzinfo or timezone.utc)
+    hours = max(0.0, (end.astimezone(timezone.utc) - current.astimezone(timezone.utc)).total_seconds() / 3600)
+    return max(1, min(16, int((hours + 23.999) // 24)))
 
 
 class WeatherCollectorService:
@@ -100,7 +119,7 @@ class WeatherCollectorService:
             "models": model,
             "timezone": "Asia/Taipei",
             "wind_speed_unit": "ms",
-            "forecast_days": 7,
+            "forecast_days": forecast_days_for_window(self.config.window_end),
             "past_days": 1,
         }
         url = OPEN_METEO_BASE + "?" + urlencode(params)
@@ -333,9 +352,10 @@ class WeatherCollectorService:
 
     def collect_cwa_township_forecast(self, *, run_id: str) -> Dict[str, Any]:
         started_at = utc_now_iso()
+        dataset_id = township_dataset_ids(self.config.target.county)["short"]
         try:
             res = self.cwa.fetch_township_forecast(
-                dataset_id="F-D0047-013",
+                dataset_id=dataset_id,
                 town_name=self.config.target.town,
                 case_id=self.config.target.case_id,
             )
@@ -356,7 +376,7 @@ class WeatherCollectorService:
                 started_at=started_at,
                 finished_at=utc_now_iso(),
                 source=res["meta"]["source_label"],
-                dataset_id="F-D0047-013",
+                dataset_id=dataset_id,
                 status=status,
                 records_inserted=inserted,
                 records_deduplicated=deduped,
@@ -366,7 +386,7 @@ class WeatherCollectorService:
             )
             return {
                 "status": status,
-                "dataset_id": "F-D0047-013",
+                "dataset_id": dataset_id,
                 "town_name": res["town_name"],
                 "issue_time": res["issue_time"],
                 "acquired_at": res["acquired_at"],
@@ -381,7 +401,7 @@ class WeatherCollectorService:
             err_safe = redact_secrets(str(exc), self._secrets)
             self.store.record_failure(
                 source="cwa",
-                dataset_id="F-D0047-013",
+                dataset_id=dataset_id,
                 stage="fetch",
                 error_type=type(exc).__name__,
                 error_message=err_safe,
@@ -392,12 +412,12 @@ class WeatherCollectorService:
                 started_at=started_at,
                 finished_at=utc_now_iso(),
                 source="cwa",
-                dataset_id="F-D0047-013",
+                dataset_id=dataset_id,
                 status="FAIL",
                 error=err_safe,
                 extra_secrets=self._secrets,
             )
-            return {"status": "FAIL", "dataset_id": "F-D0047-013", "error": err_safe}
+            return {"status": "FAIL", "dataset_id": dataset_id, "error": err_safe}
 
     def collect_satellite(self, *, run_id: str) -> Dict[str, Any]:
         started_at = utc_now_iso()
@@ -569,6 +589,45 @@ class WeatherCollectorService:
             expected_pairings=DEFAULT_EXPECTED_PAIRINGS,
         )
 
+    def _capture_case(self, spec: Dict[str, Any], slot: str, captured_at: datetime, timing: str) -> Dict[str, Any]:
+        """Capture callback used by the scheduler for the configured case.
+
+        The normal service acquisition remains the source of truth; this
+        adapter only reshapes its latest rows into the immutable snapshot
+        contract.  Missing rows are retained as missing and therefore produce
+        HOLD/INCOMPLETE rather than a synthetic forecast.
+        """
+        data = self._cache.get("data") or self.collect_all(force=True)
+        rows = []
+        models = {}
+        for forecast in data.get("forecasts", []):
+            model = forecast.get("model")
+            target = forecast.get("target") or []
+            models[model] = target
+            rows.extend({"case_id": spec["case_id"], "model": model,
+                         "location_key": f"case:{spec['case_id']}:elev_{round(spec['resolved']['elevation_m'])}m",
+                         "valid_time": r.get("time"), "variables": {k: v for k, v in r.items() if k != "time"}}
+                        for r in target)
+        payload = {"forecast_rows": rows, "models": models,
+                   "station_obs_count": len((data.get("cwa_observations") or {}).get("selection", {}).get("selected_stations", [])),
+                   "station_obs_fresh": bool((data.get("cwa_observations") or {}).get("freshness", {}).get("fresh")),
+                   "cwa_weather_texts": (data.get("cwa_township_forecast") or {}).get("sample_weather_texts", [])}
+        return capture_snapshot(spec, slot, captured_at, type("ServiceCapture", (), {"fetch": lambda _self, *_args: payload})())
+
+    def tick_cases(self, *, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
+        """Run due case slots; no-op when no locally persisted cases exist."""
+        root = self.config.data_dir / "cases"
+        if not root.exists(): return []
+        current = now or datetime.now(TZ_TST)
+        out: List[Dict[str, Any]] = []
+        for case_dir in sorted(p for p in root.iterdir() if p.is_dir()):
+            try:
+                spec = self.case_store.get_spec(case_dir.name)
+                out.extend(scheduler_tick(spec, self.case_store, current, self._capture_case))
+            except (KeyError, ValueError, OSError) as exc:
+                out.append({"case_id": case_dir.name, "status": "INTEGRITY_FAIL", "error": str(exc)})
+        return out
+
 
 def make_handler(service: WeatherCollectorService):
     class Handler(BaseHTTPRequestHandler):
@@ -623,6 +682,13 @@ def make_handler(service: WeatherCollectorService):
                     try:
                         if len(parts) == 2: return self.send_json(200, service.case_store.public_spec(case_id))
                         if parts[2] == "snapshots": return self.send_json(200, {"snapshots": service.case_store.list(case_id)})
+                        if parts[2] in ("score", "review"):
+                            spec = service.case_store.get_spec(case_id)
+                            snaps = [service.case_store.get(case_id+":"+s) for s in service.case_store.list(case_id)]
+                            observations = service.store.query_observations(case_id=case_id)
+                            compared = __import__("compare", fromlist=["compare_case"]).compare_case(spec, snaps, observations)
+                            if parts[2] == "score": return self.send_json(200, compared)
+                            return self.send_json(200, build_review(spec, compared.get("scores", [])))
                         if parts[2] == "export": return self.send_json(200, {"spec": service.case_store.public_spec(case_id), "snapshots":[service.case_store.get(case_id+":"+s) for s in service.case_store.list(case_id)], "events":service.case_store.read_events(case_id)})
                     except (KeyError, FileNotFoundError, ValueError): return self.send_json(404, {"error":"case not found"})
             if path == "/health":
@@ -690,6 +756,7 @@ if __name__ == "__main__":  # pragma: no cover
         while True:
             try:
                 svc.collect_all(force=True)
+                svc.tick_cases()
             except Exception as exc:
                 print(
                     json.dumps(

@@ -38,6 +38,27 @@ S3_DATASET_PATHS: Dict[str, str] = {
     "C-B0024-002": "Climate/C-B0024-002.json",
 }
 
+# County -> official township forecast datasets.  The short (3-day) and week
+# datasets are kept explicit because CWA publishes them as separate resources.
+# This is a local routing table only; availability is still checked when a
+# client fetches the dataset.
+CWA_TOWNSHIP_DATASETS: Dict[str, Dict[str, str]] = {
+    "苗栗縣": {"short": "F-D0047-013", "week": "F-D0047-015"},
+    "桃園市": {"short": "F-D0047-007", "week": "F-D0047-009"},
+}
+S3_DATASET_PATHS.update({
+    "F-D0047-007": "Forecast/F-D0047-007.json",
+    "F-D0047-009": "Forecast/F-D0047-009.json",
+})
+
+
+def township_dataset_ids(county: str) -> Dict[str, str]:
+    """Return the configured CWA datasets for *county* without network access."""
+    try:
+        return dict(CWA_TOWNSHIP_DATASETS[county])
+    except KeyError as exc:
+        raise ValueError(f"unsupported CWA township county: {county}") from exc
+
 
 def _extract_wgs84(geo: Dict[str, Any]) -> Tuple[Optional[float], Optional[float]]:
     coords = geo.get("Coordinates") or geo.get("coordinates") or []
@@ -428,4 +449,35 @@ class CWAClient:
             "freshness": freshness,
             "meta": meta,
             "forecasts": records,
+        }
+
+    def fetch_township_locations(
+        self, *, dataset_id: str, max_age_seconds: int = 21600
+    ) -> Dict[str, Any]:
+        """Fetch the township index used during case creation.
+
+        The index is deliberately returned separately from forecast rows so a
+        caller can validate a place before selecting a station or writing a
+        case spec.  Tests can inject ``urlopen_fn`` and remain fully offline.
+        """
+        raw_json, meta = self.fetch_dataset_json(dataset_id)
+        root = raw_json.get("cwaopendata") or {}
+        ds = root.get("Dataset") or root.get("dataset") or {}
+        wrapper = ds.get("Locations") or ds.get("locations") or {}
+        locations = wrapper.get("Location") or wrapper.get("location") or []
+        if isinstance(locations, dict):
+            locations = [locations]
+        rows = [
+            {"LocationName": x.get("LocationName") or x.get("locationName"),
+             "Geocode": x.get("Geocode") or x.get("geocode")}
+            for x in locations if isinstance(x, dict) and (x.get("LocationName") or x.get("locationName"))
+        ]
+        sent = root.get("Sent") or root.get("sent")
+        return {
+            "dataset_id": dataset_id,
+            "issue_time": sent,
+            "acquired_at": meta["acquired_at"],
+            "freshness": check_freshness(sent, max_age_seconds=max_age_seconds),
+            "meta": meta,
+            "locations": rows,
         }
