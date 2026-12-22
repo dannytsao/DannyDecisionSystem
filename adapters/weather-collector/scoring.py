@@ -49,8 +49,10 @@ def aggregate_scores(records):
     by_case = {}
     for r in valid: by_case.setdefault(r.get("case_id"), r)
     independent = []
+    def place_of(row): return row.get("place_key") or row.get("town")
     for r in sorted(by_case.values(), key=lambda x: str(x.get("target_date", ""))):
-        d, place = r.get("target_date"), r.get("place_key") or r.get("town")
-        if d is None or all(place != x.get("place_key") or abs((date.fromisoformat(str(d)) - date.fromisoformat(str(x.get("target_date")))).days) >= 3 for x in independent if x.get("target_date")): independent.append(r)
+        d, place = r.get("target_date"), place_of(r)
+        comparable = [x for x in independent if x.get("target_date") and place is not None and place_of(x) == place]
+        if d is None or all(abs((date.fromisoformat(str(d)) - date.fromisoformat(str(x.get("target_date")))).days) >= 3 for x in comparable): independent.append(r)
     buckets = {s: sum(1 for r in independent if r.get("slot") == s) for s in ("D-7", "D-3", "D-0")}; count = len(independent)
     return {"records": len(records), "independent_case_count": count, "buckets": buckets, "status": "INSUFFICIENT_CASES" if count < 30 else "READY", "target_met": False if count < 30 else None}

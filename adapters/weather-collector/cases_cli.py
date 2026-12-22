@@ -12,7 +12,7 @@ from compare import compare_case
 from review import build_review
 def main(argv=None):
     p=argparse.ArgumentParser(); sub=p.add_subparsers(dest="cmd",required=True)
-    c=sub.add_parser("create"); c.add_argument("place"); c.add_argument("date"); c.add_argument("--gazetteer",required=True); c.add_argument("--cwa-locations",default="[]"); c.add_argument("--stations",default="[]"); c.add_argument("--data-dir",default="data")
+    c=sub.add_parser("create"); c.add_argument("place"); c.add_argument("date"); c.add_argument("--gazetteer",required=True); c.add_argument("--cwa-locations",default="[]"); c.add_argument("--stations",default=None); c.add_argument("--data-dir",default="data")
     s=sub.add_parser("show"); s.add_argument("case_id"); s.add_argument("--data-dir",default="data")
     t=sub.add_parser("tick"); t.add_argument("--data-dir",default="data"); t.add_argument("--now")
     e=sub.add_parser("export"); e.add_argument("case_id"); e.add_argument("--data-dir",default="data")

@@ -52,14 +52,17 @@ class FileSnapshotStore:
         if expected!=actual: raise IntegrityError(snapshot_id)
         return s
     def list(self, case_id):
+        self._safe_case_id(case_id)
         d=self._case(case_id)/"snapshots"; return sorted([p.stem for p in d.glob("*.json")]) if d.exists() else []
     def append_event(self, case_id,event):
+        self._safe_case_id(case_id)
         d=self._case(case_id); d.mkdir(parents=True,exist_ok=True); p=d/"ledger.jsonl"; prev=""
         if p.exists():
             last=p.read_text().splitlines(); prev=json.loads(last[-1]).get("event_hash","") if last else ""
         e=dict(event,prev_event_hash=prev); e["event_hash"]=compute_content_hash(e)
         with p.open("a",encoding="utf-8") as f: f.write(json.dumps(e,ensure_ascii=False,sort_keys=True)+"\n")
     def read_events(self,case_id):
+        self._safe_case_id(case_id)
         p=self._case(case_id)/"ledger.jsonl"; return [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
     def verify_case(self,case_id):
         try:
