@@ -26,7 +26,8 @@ class ResolvedPlace:
 
 class GazetteerResolver:
     def __init__(self, source: Mapping[str, Any] | str):
-        if isinstance(source, str): source = json.loads(open(source, encoding="utf-8").read())
+        if isinstance(source, str):
+            with open(source, encoding="utf-8") as handle: source = json.load(handle)
         rows = source.get("places", source) if isinstance(source, Mapping) else source
         if isinstance(rows, Mapping): rows = list(rows.values())
         self.rows = []
@@ -67,5 +68,5 @@ def resolve_place(query: str, *, gazetteer: Optional[GazetteerResolver] = None, 
     elev = row.get("elevation_m")
     if elev is None and elevation_provider: elev = elevation_provider(float(row["latitude"]), float(row["longitude"]))
     if elev is None: raise GeoResolutionError("ELEVATION_UNAVAILABLE", candidates)
-    geocode = str((matching[0].get("Geocode") or matching[0].get("geocode") or row.get("township_geocode") or ""))
+    geocode = str((matching[0].get("Geocode") or matching[0].get("geocode") or row.get("township_geocode") or "")) if matching else str(row.get("township_geocode") or "")
     return ResolvedPlace(query,float(row["latitude"]),float(row["longitude"]),float(elev),county,town,geocode,geo,{"provider":row.get("elevation_provider","fixture"),"retrieved_at":datetime.now(timezone.utc).isoformat()})

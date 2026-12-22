@@ -83,6 +83,6 @@ class FileSnapshotStore:
                 if e.get("prev_event_hash","")!=prev or e.get("event_hash")!=compute_content_hash({k:v for k,v in e.items() if k!="event_hash"}): return False
                 prev=e["event_hash"]
             return True
-        except (IntegrityError,KeyError,FileNotFoundError): return False
+        except (IntegrityError,KeyError,FileNotFoundError,ValueError): return False
     @staticmethod
     def _atomic(p,obj): p.write_text(json.dumps(obj,ensure_ascii=False,sort_keys=True),encoding="utf-8"); os.chmod(p,0o444)
