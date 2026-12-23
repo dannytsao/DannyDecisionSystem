@@ -81,7 +81,17 @@ def _cwa_forecast_rows(
     for row in rows:
         try:
             valid_time = datetime.fromisoformat(str(row.get("valid_time")))
-            if start <= valid_time <= end:
+            if valid_time.tzinfo is None or start.tzinfo is None or end.tzinfo is None:
+                continue
+            end_time_raw = row.get("end_time")
+            if end_time_raw:
+                end_time = datetime.fromisoformat(str(end_time_raw))
+                if end_time.tzinfo is None:
+                    continue
+                overlaps = valid_time < end and end_time > start
+            else:
+                overlaps = start <= valid_time <= end
+            if overlaps:
                 selected.append(row)
         except (TypeError, ValueError):
             continue
@@ -693,22 +703,30 @@ class WeatherCollectorService:
             models[model] = target_rows
             rows.extend(target_rows)
 
-        cwa_dataset = (spec.get("cwa_datasets") or {}).get("short")
+        cwa_datasets = spec.get("cwa_datasets") or {}
+        cwa_dataset = cwa_datasets.get("short")
+        cwa_dataset_used = None
         cwa_result = {"forecasts": [], "freshness": {"fresh": False}, "sample_weather_texts": [], "status": "FAIL"}
-        if cwa_dataset:
+        for candidate in (cwa_datasets.get("short"), cwa_datasets.get("week")):
+            if not candidate or (cwa_dataset_used is not None):
+                continue
             try:
-                cwa_result = self.cwa.fetch_township_forecast(
-                    dataset_id=cwa_dataset, town_name=resolved["town"], case_id=spec["case_id"]
+                candidate_result = self.cwa.fetch_township_forecast(
+                    dataset_id=candidate, town_name=resolved["town"], case_id=spec["case_id"]
                 )
-                cwa_rows = list(cwa_result.get("forecasts") or [])
-                rows.extend(cwa_rows)
-                models[f"cwa_{cwa_dataset}"] = cwa_rows
+                candidate_rows = list(candidate_result.get("forecasts") or [])
+                models[f"cwa_{candidate}"] = candidate_rows
+                if _cwa_forecast_rows(candidate_result, window_start=spec["window_start"], window_end=spec["window_end"]):
+                    cwa_result = candidate_result
+                    cwa_dataset = candidate
+                    cwa_dataset_used = candidate
+                    rows.extend(candidate_rows)
             except Exception as exc:
-                self.store.record_failure(source="cwa", dataset_id=cwa_dataset, stage="case_capture",
+                self.store.record_failure(source="cwa", dataset_id=candidate, stage="case_capture",
                                           error_type=type(exc).__name__,
                                           error_message=redact_secrets(str(exc), self._secrets),
                                           extra_secrets=self._secrets)
-                models[f"cwa_{cwa_dataset}"] = []
+                models[f"cwa_{candidate}"] = []
         observations = {"observations": [], "freshness": {"fresh": False}}
         try:
             observations = self.cwa.fetch_station_observations(case_id=spec["case_id"])
@@ -732,7 +750,8 @@ class WeatherCollectorService:
                    ),
                    "cwa_township_available": _cwa_township_available(
                        cwa_result, window_start=spec["window_start"], window_end=spec["window_end"]
-                   )}
+                   ),
+                   "cwa_township_dataset_used": cwa_dataset_used}
         return capture_snapshot(spec, slot, captured_at, type("ServiceCapture", (), {"fetch": lambda _self, *_args: payload})())
 
     def tick_cases(self, *, now: Optional[datetime] = None) -> List[Dict[str, Any]]:

@@ -34,6 +34,7 @@ S3_DATASET_PATHS: Dict[str, str] = {
     "O-A0003-001": "Observation/O-A0003-001.json",
     "F-D0047-013": "Forecast/F-D0047-013.json",
     "F-D0047-015": "Forecast/F-D0047-015.json",
+    "F-D0047-005": "Forecast/F-D0047-005.json",
     "C-B0024-001": "Climate/C-B0024-001.json",
     "C-B0024-002": "Climate/C-B0024-002.json",
 }
@@ -44,11 +45,10 @@ S3_DATASET_PATHS: Dict[str, str] = {
 # client fetches the dataset.
 CWA_TOWNSHIP_DATASETS: Dict[str, Dict[str, str]] = {
     "苗栗縣": {"short": "F-D0047-013", "week": "F-D0047-015"},
-    "桃園市": {"short": "F-D0047-007", "week": "F-D0047-009"},
+    "桃園市": {"short": "F-D0047-005", "week": "F-D0047-007"},
 }
 S3_DATASET_PATHS.update({
     "F-D0047-007": "Forecast/F-D0047-007.json",
-    "F-D0047-009": "Forecast/F-D0047-009.json",
 })
 
 
@@ -204,6 +204,7 @@ def parse_township_forecast(
         return issue_time, []
 
     by_time: Dict[str, Dict[str, Any]] = {}
+    by_interval: Dict[Tuple[str, str], Dict[str, Any]] = {}
     interval_weather: List[Tuple[str, str, Dict[str, Any]]] = []
 
     for elem in target_loc.get("WeatherElement") or []:
@@ -229,7 +230,25 @@ def parse_township_forecast(
                 elif ename == "風向":
                     slot["wind_direction_text"] = normalize_cwa_text(ev.get("WindDirection"))
             elif entry.get("StartTime") and entry.get("EndTime"):
-                interval_weather.append((entry["StartTime"], entry["EndTime"], {"name": ename, "ev": ev}))
+                start = entry["StartTime"]
+                end = entry["EndTime"]
+                interval_weather.append((start, end, {"name": ename, "ev": ev}))
+                interval = by_interval.setdefault((start, end), {})
+                if ename in ("溫度", "平均溫度"):
+                    interval["temperature_c"] = normalize_cwa_numeric(ev.get("Temperature"))
+                elif ename in ("露點溫度", "平均露點溫度"):
+                    interval["dew_point_c"] = normalize_cwa_numeric(ev.get("DewPoint"))
+                elif ename in ("相對濕度", "平均相對濕度"):
+                    interval["relative_humidity_pct"] = normalize_cwa_numeric(ev.get("RelativeHumidity"))
+                elif ename in ("風速",):
+                    interval["wind_speed_ms"] = normalize_cwa_numeric(ev.get("WindSpeed"))
+                elif ename in ("風向",):
+                    interval["wind_direction_text"] = normalize_cwa_text(ev.get("WindDirection"))
+                elif ename == "天氣現象":
+                    interval["weather_text"] = normalize_cwa_text(ev.get("Weather"))
+                    interval["weather_code"] = normalize_cwa_text(ev.get("WeatherCode"))
+                elif "降雨機率" in ename:
+                    interval["pop_pct"] = normalize_cwa_numeric(ev.get("ProbabilityOfPrecipitation"))
 
     # Attach 3-hour interval weather/PoP onto matching point timestamps
     for ts, slot in by_time.items():
@@ -270,6 +289,35 @@ def parse_township_forecast(
                 },
             }
         )
+    # 12-hour datasets (for example F-D0047-007) have no DataTime points.
+    # Emit one row per interval while retaining the interval end for window
+    # overlap checks.  Point-based datasets keep their historical rows above.
+    if not by_time:
+        for (valid_time, end_time), variables in sorted(by_interval.items()):
+            records.append(
+                {
+                    "case_id": case_id,
+                    "source": source_meta.get("source_label", "cwa_township_forecast"),
+                    "model": f"cwa_{dataset_id}",
+                    "location_key": f"township:{geocode}:{town_name}",
+                    "issue_time": issue_time,
+                    "run_time": issue_time,
+                    "valid_time": valid_time,
+                    "end_time": end_time,
+                    "acquired_at": acquired_at,
+                    "variables": variables,
+                    "provenance": {
+                        "auth_mode": source_meta.get("auth_mode"),
+                        "dataset_id": dataset_id,
+                        "town_name": town_name,
+                        "geocode": geocode,
+                        "url": source_meta.get("url"),
+                        "http_status": source_meta.get("http_status"),
+                        "last_modified": source_meta.get("last_modified"),
+                        "fallback_used": source_meta.get("fallback_used", False),
+                    },
+                }
+            )
     return issue_time, records
 
 

@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 import tempfile
 import unittest
 from datetime import datetime, timezone, timedelta
@@ -9,7 +10,7 @@ from app import (
     _cwa_township_available, _cwa_weather_texts,
 )
 from cases import create_case
-from cwa import township_dataset_ids
+from cwa import township_dataset_ids, parse_township_forecast
 from geo import GazetteerResolver
 from geo import GeoResolutionError
 from compare import compare_case
@@ -17,6 +18,56 @@ from capture import capture_snapshot, FixtureCaptureClient
 
 
 class Stage2WiringTests(unittest.TestCase):
+    def _fixture_rows(self, dataset_id):
+        raw = json.loads((Path(__file__).parents[2] / ".." / "tests" / "fixtures" / f"cwa_{dataset_id}_fuxing_trimmed.json").read_text())
+        _, rows = parse_township_forecast(
+            raw, dataset_id=dataset_id, town_name="復興區", acquired_at="2026-12-23T12:00:00+08:00",
+            payload_sha256="fixture", source_meta={"source_label": "fixture"}, case_id="fixture",
+        )
+        return rows
+
+    def test_real_shape_fixtures_use_interval_overlap(self):
+        from app import _cwa_forecast_rows
+        window = ("2026-12-27T20:00:00+08:00", "2026-12-28T05:00:00+08:00")
+        short = {"forecasts": self._fixture_rows("F-D0047-005")}
+        week = {"forecasts": self._fixture_rows("F-D0047-007")}
+        self.assertEqual(_cwa_forecast_rows(short, window_start=window[0], window_end=window[1]), [])
+        rows = _cwa_forecast_rows(week, window_start=window[0], window_end=window[1])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["valid_time"], "2026-12-27T18:00:00+08:00")
+        self.assertEqual(rows[0]["end_time"], "2026-12-28T06:00:00+08:00")
+        self.assertTrue(rows[0]["variables"]["weather_text"])
+
+    def test_interval_end_at_window_start_is_not_overlap(self):
+        from app import _cwa_forecast_rows
+        row = {"valid_time": "2026-12-27T08:00:00+08:00", "end_time": "2026-12-27T20:00:00+08:00", "variables": {"weather_text": "大雨"}}
+        result = {"forecasts": [row]}
+        self.assertEqual(_cwa_forecast_rows(result, window_start="2026-12-27T20:00:00+08:00", window_end="2026-12-28T05:00:00+08:00"), [])
+
+    def test_capture_falls_back_from_short_to_week_and_records_dataset(self):
+        place = GazetteerResolver({"places": [{"name": "巴陵", "aliases": ["巴陵"], "latitude": 24.68,
+            "longitude": 121.42, "elevation_m": 1800, "county": "桃園市", "town": "復興區",
+            "township_geocode": "10004070", "source": "FIXTURE_ONLY"}]})
+        spec = create_case("巴陵", "2026-12-27", gazetteer=place,
+                           cwa_locations=[{"LocationName": "復興區", "Geocode": "10004070"}])
+        short_rows = self._fixture_rows("F-D0047-005")
+        week_rows = self._fixture_rows("F-D0047-007")
+        next(row for row in week_rows if row["valid_time"] == "2026-12-27T18:00:00+08:00")["variables"]["weather_text"] = "大雨"
+        with tempfile.TemporaryDirectory() as d:
+            svc = WeatherCollectorService(env={"DDS_DATA_DIR": d, "DDS_DB_PATH": d + "/db.sqlite3", "DDS_SATELLITE_DIR": d + "/sat"})
+            svc.fetch_open_meteo_model = lambda model, **kwargs: {"model": model, "target": [{
+                "time": f"2026-12-27T{20 + hour:02d}:00+08:00", "temperature_c": 12,
+                "relative_humidity_pct": 70, "cloud_cover_pct": 10, "precipitation_mm": 0,
+                "wind_speed_ms": 2} for hour in range(10)]}
+            def fetch(**kwargs):
+                selected = short_rows if kwargs["dataset_id"] == "F-D0047-005" else week_rows
+                return {"forecasts": selected, "freshness": {"fresh": True}}
+            svc.cwa.fetch_township_forecast = fetch
+            svc.cwa.fetch_station_observations = lambda **kwargs: {"observations": [{"station_id": "S1"}], "freshness": {"fresh": True}}
+            snap = svc._capture_case(spec, "D-3", datetime(2026, 12, 24, 12, tzinfo=timezone.utc), "ON_TIME")
+        self.assertEqual(snap["data_quality"]["cwa_township_dataset_used"], "F-D0047-007")
+        self.assertNotEqual(snap["decision"]["decision"], "GO")
+
     def test_open_meteo_horizon_is_window_derived(self):
         now = datetime(2026, 12, 20, 12, tzinfo=timezone.utc)
         self.assertEqual(forecast_days_for_window("2026-12-27T20:00:00+08:00", now=now), 8)
@@ -57,7 +108,7 @@ class Stage2WiringTests(unittest.TestCase):
         self.assertEqual(seen[0][:3], (24.68, 121.42, "復興區"))
         self.assertEqual(seen[0][3:], (spec["window_start"], spec["window_end"]))
         self.assertTrue(all(snap["variables"][key] is not None for key in ("cloud_cover_pct", "precipitation_mm", "wind_speed_ms", "temperature_c", "relative_humidity_pct")))
-        self.assertIn("cwa_F-D0047-007", snap["models"])
+        self.assertIn("cwa_F-D0047-005", snap["models"])
         self.assertNotIn("cloud_cover_pct", snap["data_quality"]["missing_variables"])
         self.assertNotIn("precipitation_mm", snap["data_quality"]["missing_variables"])
 
@@ -120,7 +171,7 @@ class Stage2WiringTests(unittest.TestCase):
         self.assertNotIn("TOKEN-SECRET-123456", json.dumps(result))
 
     def test_taoyuan_dataset_mapping_and_mutation_probe(self):
-        self.assertEqual(township_dataset_ids("桃園市"), {"short": "F-D0047-007", "week": "F-D0047-009"})
+        self.assertEqual(township_dataset_ids("桃園市"), {"short": "F-D0047-005", "week": "F-D0047-007"})
         from cwa import CWA_TOWNSHIP_DATASETS
         old = CWA_TOWNSHIP_DATASETS["桃園市"]
         CWA_TOWNSHIP_DATASETS["桃園市"] = {"short": "BROKEN", "week": "BROKEN"}
@@ -136,7 +187,7 @@ class Stage2WiringTests(unittest.TestCase):
             "township_geocode": "10004070", "source": "FIXTURE_ONLY"}]})
         spec = create_case("巴陵", "2026-12-27", gazetteer=place,
                            cwa_locations=[{"LocationName": "復興區", "Geocode": "10004070"}])
-        self.assertEqual(spec["cwa_datasets"], {"short": "F-D0047-007", "week": "F-D0047-009"})
+        self.assertEqual(spec["cwa_datasets"], {"short": "F-D0047-005", "week": "F-D0047-007"})
         self.assertIn("township:10004070:復興區", spec["expected_location_keys"])
 
     def test_case_creation_rejects_missing_cwa_township(self):
