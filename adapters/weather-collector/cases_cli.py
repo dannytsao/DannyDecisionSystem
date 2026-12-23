@@ -20,7 +20,8 @@ def main(argv=None):
     v=sub.add_parser("review"); v.add_argument("case_id"); v.add_argument("--data-dir",default="data"); v.add_argument("--observations",required=True)
     a=p.parse_args(argv); store=FileSnapshotStore(os.environ.get("DDS_DATA_DIR",getattr(a,"data_dir","data")))
     if a.cmd=="create":
-        spec=create_case(a.place,a.date,gazetteer=__import__('geo').GazetteerResolver(a.gazetteer),cwa_locations=json.loads(a.cwa_locations),station_observations=json.loads(Path(a.stations).read_text()) if a.stations else None); store.put_spec(spec); print(json.dumps(spec,ensure_ascii=False,indent=2)); return 0
+        locations = json.loads(a.cwa_locations)
+        spec=create_case(a.place,a.date,gazetteer=__import__('geo').GazetteerResolver(a.gazetteer),cwa_locations=locations or None,station_observations=json.loads(Path(a.stations).read_text()) if a.stations else None); store.put_spec(spec); print(json.dumps(spec,ensure_ascii=False,indent=2)); return 0
     if a.cmd=="show": print(json.dumps(store.get_spec(a.case_id),ensure_ascii=False,indent=2)); return 0
     if a.cmd=="export":
         out={"spec":store.get_spec(a.case_id),"snapshots":[store.get(a.case_id+":"+x) for x in store.list(a.case_id)],"events":store.read_events(a.case_id)}; print(json.dumps(out,ensure_ascii=False,indent=2)); return 0

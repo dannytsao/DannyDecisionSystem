@@ -47,6 +47,7 @@ from scheduler import tick as scheduler_tick
 from capture import capture_snapshot
 from review import build_review
 from scoring import score_pairs
+from compare import compare_case
 
 TZ_TST = timezone(timedelta(hours=8))
 OPEN_METEO_BASE = "https://api.open-meteo.com/v1/forecast"
@@ -79,10 +80,12 @@ def forecast_days_for_window(window_end: str, *, now: Optional[datetime] = None)
     capture rather than silently using a seven-day response.
     """
     end = datetime.fromisoformat(window_end)
-    current = now or datetime.now(end.tzinfo or timezone.utc)
-    if current.tzinfo is None: current = current.replace(tzinfo=end.tzinfo or timezone.utc)
-    hours = max(0.0, (end.astimezone(timezone.utc) - current.astimezone(timezone.utc)).total_seconds() / 3600)
-    return max(1, min(16, int((hours + 23.999) // 24)))
+    if end.tzinfo is None: end = end.replace(tzinfo=TZ_TST)
+    current = now or datetime.now(TZ_TST)
+    if current.tzinfo is None: current = current.replace(tzinfo=TZ_TST)
+    end_date = end.astimezone(TZ_TST).date()
+    current_date = current.astimezone(TZ_TST).date()
+    return max(1, min(16, (end_date - current_date).days + 1))
 
 
 class WeatherCollectorService:
@@ -108,9 +111,16 @@ class WeatherCollectorService:
         self._images: Dict[str, Tuple[bytes, str]] = {}
         self.case_store = FileSnapshotStore(self.config.data_dir)
 
-    def fetch_open_meteo_model(self, model: str, *, run_id: str) -> Dict[str, Any]:
+    def fetch_open_meteo_model(
+        self, model: str, *, run_id: str, target=None,
+        window_start: Optional[str] = None, window_end: Optional[str] = None,
+        case_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         started_at = utc_now_iso()
-        t = self.config.target
+        t = target or self.config.target
+        effective_window_start = window_start or self.config.window_start
+        effective_window_end = window_end or self.config.window_end
+        effective_case_id = case_id or t.case_id
         params = {
             "latitude": round(t.latitude, 4),
             "longitude": round(t.longitude, 4),
@@ -119,7 +129,7 @@ class WeatherCollectorService:
             "models": model,
             "timezone": "Asia/Taipei",
             "wind_speed_unit": "ms",
-            "forecast_days": forecast_days_for_window(self.config.window_end),
+            "forecast_days": forecast_days_for_window(effective_window_end),
             "past_days": 1,
         }
         url = OPEN_METEO_BASE + "?" + urlencode(params)
@@ -140,7 +150,7 @@ class WeatherCollectorService:
                 raise ValueError("Missing or mismatched Open-Meteo hourly fields")
 
             expected_slots = generate_expected_hourly_slots(
-                self.config.window_start, self.config.window_end
+                effective_window_start, effective_window_end
             )
             expected_set = set(expected_slots)
             target_rows: List[Dict[str, Any]] = []
@@ -163,10 +173,10 @@ class WeatherCollectorService:
                     "gust_speed_ms": hourly["wind_gusts_10m"][idx],
                 }
                 rec = {
-                    "case_id": t.case_id,
+                    "case_id": effective_case_id,
                     "source": "open_meteo",
                     "model": model,
-                    "location_key": f"case:{t.case_id}:elev_{int(round(t.elevation_m))}m",
+                    "location_key": f"case:{effective_case_id}:elev_{int(round(t.elevation_m))}m",
                     "issue_time": None,
                     "run_time": None,  # Open-Meteo does not expose authoritative model_init_utc
                     "valid_time": valid_time,
@@ -597,21 +607,45 @@ class WeatherCollectorService:
         contract.  Missing rows are retained as missing and therefore produce
         HOLD/INCOMPLETE rather than a synthetic forecast.
         """
-        data = self._cache.get("data") or self.collect_all(force=True)
+        resolved = spec.get("resolved") or {}
+        target = __import__("config", fromlist=["TargetLocation"]).TargetLocation(
+            case_id=spec["case_id"], region_label=spec.get("place_query", "case"),
+            county=resolved["county"], town=resolved["town"],
+            latitude=float(resolved["latitude"]), longitude=float(resolved["longitude"]),
+            elevation_m=float(resolved["elevation_m"]), coord_precision="private_exact", elevation_source="case_spec",
+        )
+        run_id = f"case-{spec['case_id']}-{slot}-{int(captured_at.timestamp())}"
+        forecasts = [self.fetch_open_meteo_model(
+            model, run_id=run_id, target=target,
+            window_start=spec["window_start"], window_end=spec["window_end"], case_id=spec["case_id"],
+        ) for model in ("gfs_seamless", "ecmwf_ifs025")]
         rows = []
         models = {}
-        for forecast in data.get("forecasts", []):
+        location_key = f"case:{spec['case_id']}:elev_{round(float(resolved['elevation_m']))}m"
+        for forecast in forecasts:
             model = forecast.get("model")
-            target = forecast.get("target") or []
-            models[model] = target
-            rows.extend({"case_id": spec["case_id"], "model": model,
-                         "location_key": f"case:{spec['case_id']}:elev_{round(spec['resolved']['elevation_m'])}m",
-                         "valid_time": r.get("time"), "variables": {k: v for k, v in r.items() if k != "time"}}
-                        for r in target)
-        payload = {"forecast_rows": rows, "models": models,
-                   "station_obs_count": len((data.get("cwa_observations") or {}).get("selection", {}).get("selected_stations", [])),
-                   "station_obs_fresh": bool((data.get("cwa_observations") or {}).get("freshness", {}).get("fresh")),
-                   "cwa_weather_texts": (data.get("cwa_township_forecast") or {}).get("sample_weather_texts", [])}
+            target_rows = [{"case_id": spec["case_id"], "model": model,
+                            "location_key": location_key, "valid_time": r.get("time"),
+                            "variables": {k: v for k, v in r.items() if k != "time"}}
+                           for r in (forecast.get("target") or [])]
+            models[model] = target_rows
+            rows.extend(target_rows)
+
+        cwa_dataset = (spec.get("cwa_datasets") or {}).get("short")
+        cwa_result = {"forecasts": [], "freshness": {"fresh": False}, "sample_weather_texts": []}
+        if cwa_dataset:
+            cwa_result = self.cwa.fetch_township_forecast(
+                dataset_id=cwa_dataset, town_name=resolved["town"], case_id=spec["case_id"]
+            )
+            cwa_rows = list(cwa_result.get("forecasts") or [])
+            rows.extend(cwa_rows)
+            models[f"cwa_{cwa_dataset}"] = cwa_rows
+        observations = self.cwa.fetch_station_observations(case_id=spec["case_id"])
+        first_variables = dict((rows[0].get("variables") if rows else {}) or {})
+        payload = {"forecast_rows": rows, "variables": first_variables, "models": models,
+                   "station_obs_count": len(observations.get("observations") or []),
+                   "station_obs_fresh": bool((observations.get("freshness") or {}).get("fresh")),
+                   "cwa_weather_texts": cwa_result.get("sample_weather_texts", [])}
         return capture_snapshot(spec, slot, captured_at, type("ServiceCapture", (), {"fetch": lambda _self, *_args: payload})())
 
     def tick_cases(self, *, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
@@ -624,8 +658,9 @@ class WeatherCollectorService:
             try:
                 spec = self.case_store.get_spec(case_dir.name)
                 out.extend(scheduler_tick(spec, self.case_store, current, self._capture_case))
-            except (KeyError, ValueError, OSError) as exc:
-                out.append({"case_id": case_dir.name, "status": "INTEGRITY_FAIL", "error": str(exc)})
+            except Exception as exc:
+                out.append({"case_id": case_dir.name, "status": "INTEGRITY_FAIL",
+                            "error": redact_secrets(str(exc), self._secrets)})
         return out
 
 
@@ -686,7 +721,7 @@ def make_handler(service: WeatherCollectorService):
                             spec = service.case_store.get_spec(case_id)
                             snaps = [service.case_store.get(case_id+":"+s) for s in service.case_store.list(case_id)]
                             observations = service.store.query_observations(case_id=case_id)
-                            compared = __import__("compare", fromlist=["compare_case"]).compare_case(spec, snaps, observations)
+                            compared = compare_case(spec, snaps, observations)
                             if parts[2] == "score": return self.send_json(200, compared)
                             return self.send_json(200, build_review(spec, compared.get("scores", [])))
                         if parts[2] == "export": return self.send_json(200, {"spec": service.case_store.public_spec(case_id), "snapshots":[service.case_store.get(case_id+":"+s) for s in service.case_store.list(case_id)], "events":service.case_store.read_events(case_id)})
@@ -735,6 +770,8 @@ def make_handler(service: WeatherCollectorService):
             if path in ("/cases", "/cases/tick"):
                 # Write endpoints are intentionally disabled until an owner-approved token is configured.
                 return self.send_json(403, {"error": "case write endpoints disabled; use cases_cli.py locally"})
+            if path.startswith("/cases/") and path.endswith("/outcome"):
+                return self.send_json(403, {"error": "outcome write endpoint disabled; use cases_cli.py locally"})
             return self.send_json(404, {"error": "not found"})
 
     return Handler
@@ -749,14 +786,19 @@ def create_server(
     return ThreadingHTTPServer((host, bind_port), make_handler(service))
 
 
+def refresh_once(service: WeatherCollectorService) -> List[Dict[str, Any]]:
+    """Run one background refresh cycle, including due case snapshots."""
+    service.collect_all(force=True)
+    return service.tick_cases()
+
+
 if __name__ == "__main__":  # pragma: no cover
     svc = WeatherCollectorService()
 
     def _refresh_loop() -> None:
         while True:
             try:
-                svc.collect_all(force=True)
-                svc.tick_cases()
+                refresh_once(svc)
             except Exception as exc:
                 print(
                     json.dumps(

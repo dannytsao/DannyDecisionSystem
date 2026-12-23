@@ -5,7 +5,7 @@ from dataclasses import dataclass, asdict
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Mapping, Optional
 from config import TargetLocation
-from geo import ResolvedPlace, resolve_place
+from geo import ResolvedPlace, resolve_place, GeoResolutionError
 from stations import select_representative_stations
 from reliability import compute_content_hash
 from cwa import township_dataset_ids
@@ -30,6 +30,8 @@ def create_case(place: str, target_date: str|datetime, *, gazetteer=None, online
     cid = case_id or _id(place, dt)
     rp=resolve_place(place,gazetteer=gazetteer,online=online,elevation_provider=elevation_provider,cwa_locations=cwa_locations if cwa_locations is not None else None)
     cwa_datasets = township_dataset_ids(rp.county)
+    if cwa_locations is not None and not any((x.get("LocationName") or x.get("town") or x.get("town_name")) == rp.town for x in cwa_locations):
+        raise GeoResolutionError("TOWNSHIP_NOT_IN_CWA", [rp.__dict__])
     # Production case creation can inject a CWA client; fixture callers pass
     # the already-normalized lists above and never need network access.
     if cwa_client is not None:
