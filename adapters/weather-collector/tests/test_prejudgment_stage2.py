@@ -46,8 +46,8 @@ class Stage2WiringTests(unittest.TestCase):
             svc.cwa.fetch_township_forecast = lambda **kwargs: {"forecasts": [{
                 "case_id": spec["case_id"], "model": "cwa_F-D0047-007",
                 "location_key": "township:10004070:復興區", "valid_time": "2026-12-27T20:00:00+08:00",
-                "variables": {"temperature_c": 12, "relative_humidity_pct": 70, "cloud_cover_pct": 20,
-                               "precipitation_mm": 0, "wind_speed_ms": 2}},],
+                "variables": {"temperature_c": 12, "relative_humidity_pct": 70,
+                               "weather_text": "晴"}},],
                 "freshness": {"fresh": True}, "sample_weather_texts": ["晴"]}
             svc.cwa.fetch_station_observations = lambda **kwargs: {"observations": [{"station_id": "S1"}], "freshness": {"fresh": True}}
             snap = svc._capture_case(spec, "D-3", datetime(2026, 12, 24, 12, tzinfo=timezone.utc), "ON_TIME")
@@ -55,6 +55,8 @@ class Stage2WiringTests(unittest.TestCase):
         self.assertEqual(seen[0][3:], (spec["window_start"], spec["window_end"]))
         self.assertTrue(all(snap["variables"][key] is not None for key in ("cloud_cover_pct", "precipitation_mm", "wind_speed_ms", "temperature_c", "relative_humidity_pct")))
         self.assertIn("cwa_F-D0047-007", snap["models"])
+        self.assertNotIn("cloud_cover_pct", snap["data_quality"]["missing_variables"])
+        self.assertNotIn("precipitation_mm", snap["data_quality"]["missing_variables"])
 
     def test_refresh_once_calls_tick_and_tick_errors_are_redacted_and_isolated(self):
         svc = Mock()
@@ -73,6 +75,25 @@ class Stage2WiringTests(unittest.TestCase):
         handler.send_json = lambda status, payload: response.update(status=status, payload=payload)
         handler.do_POST()
         self.assertEqual(response["status"], 403)
+
+    def test_score_review_gets_are_read_only(self):
+        from app import make_handler
+        place = GazetteerResolver({"places": [{"name": "巴陵", "aliases": ["巴陵"], "latitude": 24.68,
+            "longitude": 121.42, "elevation_m": 1800, "county": "桃園市", "town": "復興區",
+            "township_geocode": "10004070", "source": "FIXTURE_ONLY"}]})
+        spec = create_case("巴陵", "2026-12-27", gazetteer=place,
+                           cwa_locations=[{"LocationName": "復興區", "Geocode": "10004070"}])
+        with tempfile.TemporaryDirectory() as d:
+            svc = WeatherCollectorService(env={"DDS_DATA_DIR": d, "DDS_DB_PATH": d + "/db.sqlite3", "DDS_SATELLITE_DIR": d + "/sat"})
+            svc.case_store.put_spec(spec)
+            path = svc.case_store._case(spec["case_id"]) / "spec.json"
+            before = (path.read_bytes(), path.stat().st_mtime_ns)
+            Handler = make_handler(svc)
+            for endpoint in ("score", "review"):
+                h = Handler.__new__(Handler); h.path = f"/cases/{spec['case_id']}/{endpoint}"
+                response = {}; h.send_json = lambda status, payload: response.update(status=status, payload=payload)
+                h.do_GET(); self.assertEqual(response["status"], 200)
+            self.assertEqual((path.read_bytes(), path.stat().st_mtime_ns), before)
 
     def test_tick_cases_redacts_and_continues_after_runtime_error(self):
         import app as app_module
@@ -139,6 +160,20 @@ class Stage2WiringTests(unittest.TestCase):
         self.assertEqual(result["status"], "INCOMPLETE")
         self.assertEqual(result["reason"], "MISSING_OBSERVATIONS_OR_FORECASTS")
 
+    def test_compare_backfill_records_are_scored(self):
+        spec = {"case_id": "C", "window_start": "2026-12-27T20:00:00+08:00", "window_end": "2026-12-28T05:00:00+08:00"}
+        vars_ = {"temperature_c": 10, "relative_humidity_pct": 50, "wind_speed_ms": 2, "precipitation_mm": 0}
+        snap = {"snapshot_id": "C:D-7", "forecast_rows": [{"valid_time": "2026-12-27T20:00:00+08:00", "variables": vars_}]}
+        import compare as compare_module
+        original = compare_module.run_backfill
+        compare_module.run_backfill = lambda *args, **kwargs: {"manned_archive": {"records": [{"data_status": "OBSERVED", "variables": vars_, "valid_time": "2026-12-27T20:00:00+08:00", "obs_time": "2026-12-27T20:00:00+08:00"}]}, "auto_archive": None}
+        try:
+            result = compare_case(spec, [snap], None, backfill_client=object())
+        finally:
+            compare_module.run_backfill = original
+        self.assertEqual(result["status"], "COMPLETE")
+        self.assertEqual(result["observations_used"], 1)
+
     def test_cwa_model_does_not_poison_numeric_decision_but_text_risk_remains(self):
         spec = {"case_id": "C", "window_start": "2026-12-27T20:00:00+08:00", "window_end": "2026-12-28T05:00:00+08:00"}
         rows = [{"variables": {"cloud_cover_pct": 10}} for _ in range(10)]
@@ -186,6 +221,23 @@ class Stage2WiringTests(unittest.TestCase):
             snap = svc._capture_case(spec, "D-3", datetime(2026, 12, 24, tzinfo=timezone.utc), "ON_TIME")
         self.assertTrue(snap["forecast_rows"])
         self.assertEqual(snap["decision"]["decision"], "HOLD-DATA")
+
+    def test_capture_case_passes_window_hours_and_short_models_hold(self):
+        place = GazetteerResolver({"places": [{"name": "巴陵", "aliases": ["巴陵"], "latitude": 24.68,
+            "longitude": 121.42, "elevation_m": 1800, "county": "桃園市", "town": "復興區",
+            "township_geocode": "10004070", "source": "FIXTURE_ONLY"}]})
+        spec = create_case("巴陵", "2026-12-27", gazetteer=place,
+                           cwa_locations=[{"LocationName": "復興區", "Geocode": "10004070"}])
+        with tempfile.TemporaryDirectory() as d:
+            svc = WeatherCollectorService(env={"DDS_DATA_DIR": d, "DDS_DB_PATH": d + "/db.sqlite3", "DDS_SATELLITE_DIR": d + "/sat"})
+            svc.fetch_open_meteo_model = lambda model, **kwargs: {"model": model, "target": [{
+                "time": "2026-12-27T20:00:00+08:00", "temperature_c": 12, "relative_humidity_pct": 70,
+                "cloud_cover_pct": 10, "precipitation_mm": 0, "wind_speed_ms": 2}] * 4}
+            svc.cwa.fetch_township_forecast = lambda **kwargs: {"forecasts": [], "freshness": {"fresh": True}, "sample_weather_texts": []}
+            svc.cwa.fetch_station_observations = lambda **kwargs: {"observations": [{"station_id": "S1"}], "freshness": {"fresh": True}}
+            snap = svc._capture_case(spec, "D-3", datetime(2026, 12, 24, 12, tzinfo=timezone.utc), "ON_TIME")
+        self.assertEqual(snap["decision"]["decision"], "HOLD-DATA")
+        self.assertIn("insufficient_coverage:gfs_seamless:4/10", snap["decision"]["rationale"]["hold_reasons"])
 
 
 if __name__ == "__main__":

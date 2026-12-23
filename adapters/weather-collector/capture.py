@@ -58,6 +58,6 @@ def capture_snapshot(spec: Mapping[str, Any], slot: str, captured_at: datetime, 
     return {
         "variables": variables, "forecast_rows": rows, "models": models,
         "decision": dict(decision, decision_class=decision_class),
-        "data_quality": {"coverage_ratio": payload.get("coverage_ratio", 1.0), "missing_variables": [x for x in REQUIRED_VARIABLES if variables[x] is None], "hold_reasons": decision.get("hold_reasons", [])},
+        "data_quality": {"coverage_ratio": payload.get("coverage_ratio", 1.0), "missing_variables": [x for x in REQUIRED_VARIABLES if variables[x] is None], "hold_reasons": decision.get("rationale", {}).get("hold_reasons", [])},
         "provenance": payload.get("provenance", {"source": "injected_capture_client"}),
     }

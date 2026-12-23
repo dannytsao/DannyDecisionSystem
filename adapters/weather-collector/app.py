@@ -114,7 +114,7 @@ class WeatherCollectorService:
     def fetch_open_meteo_model(
         self, model: str, *, run_id: str, target=None,
         window_start: Optional[str] = None, window_end: Optional[str] = None,
-        case_id: Optional[str] = None,
+        case_id: Optional[str] = None, now: Optional[datetime] = None,
     ) -> Dict[str, Any]:
         started_at = utc_now_iso()
         t = target or self.config.target
@@ -129,7 +129,7 @@ class WeatherCollectorService:
             "models": model,
             "timezone": "Asia/Taipei",
             "wind_speed_unit": "ms",
-            "forecast_days": forecast_days_for_window(effective_window_end),
+            "forecast_days": forecast_days_for_window(effective_window_end, now=now),
             "past_days": 1,
         }
         url = OPEN_METEO_BASE + "?" + urlencode(params)
@@ -666,10 +666,12 @@ class WeatherCollectorService:
                                       extra_secrets=self._secrets)
         required = ("cloud_cover_pct", "precipitation_mm", "wind_speed_ms", "temperature_c", "relative_humidity_pct")
         first_variables = {}
+        numeric_rows = [r for model, series in models.items() if not model.startswith("cwa_") for r in series]
         for name in required:
-            values = [r.get("variables", {}).get(name) for r in rows]
+            values = [r.get("variables", {}).get(name) for r in numeric_rows]
             first_variables[name] = values[0] if values and all(value is not None for value in values) else None
         payload = {"forecast_rows": rows, "variables": first_variables, "models": models,
+                   "expected_hours": len(generate_expected_hourly_slots(spec["window_start"], spec["window_end"])),
                    "station_obs_count": len(observations.get("observations") or []),
                    "station_obs_fresh": bool((observations.get("freshness") or {}).get("fresh")),
                    "cwa_weather_texts": cwa_result.get("sample_weather_texts", [])}
@@ -819,21 +821,26 @@ def refresh_once(service: WeatherCollectorService) -> List[Dict[str, Any]]:
     return service.tick_cases()
 
 
+def run_refresh_loop(service: WeatherCollectorService, *, sleep_fn: Callable[[float], None] = time.sleep,
+                     iterations: Optional[int] = None) -> None:
+    """Run the background refresh loop with injectable timing for offline tests."""
+    count = 0
+    while iterations is None or count < iterations:
+        refresh_once(service)
+        count += 1
+        if iterations is None or count < iterations:
+            sleep_fn(service.config.refresh_interval_seconds)
+
+
 if __name__ == "__main__":  # pragma: no cover
     svc = WeatherCollectorService()
 
     def _refresh_loop() -> None:
         while True:
             try:
-                refresh_once(svc)
+                run_refresh_loop(svc, iterations=1)
             except Exception as exc:
-                print(
-                    json.dumps(
-                        {"event": "refresh_error", "error": redact_secrets(str(exc), svc._secrets)},
-                        ensure_ascii=False,
-                    ),
-                    flush=True,
-                )
+                print(json.dumps({"event": "refresh_error", "error": redact_secrets(str(exc), svc._secrets)}, ensure_ascii=False), flush=True)
             time.sleep(svc.config.refresh_interval_seconds)
 
     threading.Thread(target=_refresh_loop, daemon=True).start()
