@@ -306,6 +306,7 @@ def parse_township_forecast(
                     "end_time": end_time,
                     "acquired_at": acquired_at,
                     "variables": variables,
+                    "payload_sha256": payload_sha256,
                     "provenance": {
                         "auth_mode": source_meta.get("auth_mode"),
                         "dataset_id": dataset_id,

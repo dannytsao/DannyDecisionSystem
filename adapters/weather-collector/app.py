@@ -704,11 +704,9 @@ class WeatherCollectorService:
             rows.extend(target_rows)
 
         cwa_datasets = spec.get("cwa_datasets") or {}
-        cwa_dataset = cwa_datasets.get("short")
-        cwa_dataset_used = None
-        cwa_result = {"forecasts": [], "freshness": {"fresh": False}, "sample_weather_texts": [], "status": "FAIL"}
+        cwa_results = []
         for candidate in (cwa_datasets.get("short"), cwa_datasets.get("week")):
-            if not candidate or (cwa_dataset_used is not None):
+            if not candidate:
                 continue
             try:
                 candidate_result = self.cwa.fetch_township_forecast(
@@ -716,17 +714,28 @@ class WeatherCollectorService:
                 )
                 candidate_rows = list(candidate_result.get("forecasts") or [])
                 models[f"cwa_{candidate}"] = candidate_rows
-                if _cwa_forecast_rows(candidate_result, window_start=spec["window_start"], window_end=spec["window_end"]):
-                    cwa_result = candidate_result
-                    cwa_dataset = candidate
-                    cwa_dataset_used = candidate
-                    rows.extend(candidate_rows)
+                rows.extend(candidate_rows)
+                cwa_results.append((candidate, candidate_result))
             except Exception as exc:
                 self.store.record_failure(source="cwa", dataset_id=candidate, stage="case_capture",
                                           error_type=type(exc).__name__,
                                           error_message=redact_secrets(str(exc), self._secrets),
                                           extra_secrets=self._secrets)
                 models[f"cwa_{candidate}"] = []
+        contributing = []
+        for candidate, result in cwa_results:
+            if (result.get("freshness") or {}).get("fresh") is not True:
+                continue
+            window_rows = _cwa_forecast_rows(result, window_start=spec["window_start"], window_end=spec["window_end"])
+            if window_rows:
+                contributing.append((candidate, result, window_rows))
+        cwa_dataset_used = "+".join(candidate for candidate, _, _ in contributing) or None
+        cwa_result = {
+            "forecasts": [row for _, _, window_rows in contributing for row in window_rows],
+            "record_count": sum(len(result.get("forecasts") or []) for _, result, _ in contributing),
+            "freshness": {"fresh": bool(contributing)},
+            "status": "PASS" if contributing else "FAIL",
+        }
         observations = {"observations": [], "freshness": {"fresh": False}}
         try:
             observations = self.cwa.fetch_station_observations(case_id=spec["case_id"])
