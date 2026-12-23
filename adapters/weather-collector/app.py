@@ -530,6 +530,7 @@ class WeatherCollectorService:
                 station_obs_fresh=obs_fresh,
                 station_obs_count=obs_count,
                 cwa_weather_texts=town_res.get("sample_weather_texts") or [],
+                cwa_township_available=town_res.get("status") != "FAIL",
             )
             self.store.append_decision(dec)
 
@@ -641,7 +642,7 @@ class WeatherCollectorService:
             rows.extend(target_rows)
 
         cwa_dataset = (spec.get("cwa_datasets") or {}).get("short")
-        cwa_result = {"forecasts": [], "freshness": {"fresh": False}, "sample_weather_texts": []}
+        cwa_result = {"forecasts": [], "freshness": {"fresh": False}, "sample_weather_texts": [], "status": "FAIL"}
         if cwa_dataset:
             try:
                 cwa_result = self.cwa.fetch_township_forecast(
@@ -674,7 +675,8 @@ class WeatherCollectorService:
                    "expected_hours": len(generate_expected_hourly_slots(spec["window_start"], spec["window_end"])),
                    "station_obs_count": len(observations.get("observations") or []),
                    "station_obs_fresh": bool((observations.get("freshness") or {}).get("fresh")),
-                   "cwa_weather_texts": cwa_result.get("sample_weather_texts", [])}
+                   "cwa_weather_texts": cwa_result.get("sample_weather_texts", []),
+                   "cwa_township_available": cwa_result.get("status") != "FAIL"}
         return capture_snapshot(spec, slot, captured_at, type("ServiceCapture", (), {"fetch": lambda _self, *_args: payload})())
 
     def tick_cases(self, *, now: Optional[datetime] = None) -> List[Dict[str, Any]]:

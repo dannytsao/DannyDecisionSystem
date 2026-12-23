@@ -187,6 +187,30 @@ class Stage2WiringTests(unittest.TestCase):
         risky = capture_snapshot(spec, "D-3", datetime(2026, 12, 24, tzinfo=timezone.utc), FixtureCaptureClient({"D-3": payload}))
         self.assertNotEqual(risky["decision"]["decision"], "GO")
 
+    def test_cwa_mixed_clear_and_rain_text_is_not_cleared_by晴(self):
+        spec = {"case_id": "C", "window_start": "2026-12-27T20:00:00+08:00", "window_end": "2026-12-28T05:00:00+08:00"}
+        rows = [{"variables": {"cloud_cover_pct": 10}} for _ in range(10)]
+        base = {"models": {"gfs_seamless": rows, "ecmwf_ifs025": rows}, "forecast_rows": rows,
+                "station_obs_fresh": True, "station_obs_count": 1}
+        for texts, expected in ((["晴", "大雨"], "BORDERLINE"), (["晴", "陰短暫雷陣雨"], "BORDERLINE"),
+                                (["晴"], "GO"), (["大雨"], "BORDERLINE"), ([], "GO")):
+            payload = dict(base, cwa_weather_texts=texts, cwa_township_available=True)
+            snap = capture_snapshot(spec, "D-3", datetime(2026, 12, 24, tzinfo=timezone.utc), FixtureCaptureClient({"D-3": payload}))
+            self.assertEqual(snap["decision"]["decision"], expected, texts)
+
+    def test_cwa_failure_flag_is_distinct_from_successful_empty_texts(self):
+        spec = {"case_id": "C", "window_start": "2026-12-27T20:00:00+08:00", "window_end": "2026-12-28T05:00:00+08:00"}
+        rows = [{"variables": {"cloud_cover_pct": 10}} for _ in range(10)]
+        base = {"models": {"gfs_seamless": rows, "ecmwf_ifs025": rows}, "forecast_rows": rows,
+                "station_obs_fresh": True, "station_obs_count": 1, "cwa_weather_texts": []}
+        failed = capture_snapshot(spec, "D-3", datetime(2026, 12, 24, tzinfo=timezone.utc), FixtureCaptureClient({"D-3": dict(base, cwa_township_available=False)}))
+        self.assertFalse(failed["data_quality"]["cwa_township_available"])
+        self.assertEqual(failed["decision"]["confidence"], "LOW")
+        self.assertIn("missing_cwa_township_weather_text_risk_control", failed["decision"]["rationale"]["warnings"])
+        empty_success = capture_snapshot(spec, "D-3", datetime(2026, 12, 24, tzinfo=timezone.utc), FixtureCaptureClient({"D-3": dict(base, cwa_township_available=True)}))
+        self.assertTrue(empty_success["data_quality"]["cwa_township_available"])
+        self.assertEqual(empty_success["decision"]["confidence"], "MEDIUM")
+
     def test_numeric_model_missing_cloud_stays_hold_and_cwa_mutation_is_caught(self):
         spec = {"case_id": "C", "window_start": "2026-12-27T20:00:00+08:00", "window_end": "2026-12-28T05:00:00+08:00"}
         rows = [{"variables": {}} for _ in range(10)]
