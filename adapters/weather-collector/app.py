@@ -615,10 +615,19 @@ class WeatherCollectorService:
             elevation_m=float(resolved["elevation_m"]), coord_precision="private_exact", elevation_source="case_spec",
         )
         run_id = f"case-{spec['case_id']}-{slot}-{int(captured_at.timestamp())}"
-        forecasts = [self.fetch_open_meteo_model(
-            model, run_id=run_id, target=target,
-            window_start=spec["window_start"], window_end=spec["window_end"], case_id=spec["case_id"],
-        ) for model in ("gfs_seamless", "ecmwf_ifs025")]
+        forecasts = []
+        for model in ("gfs_seamless", "ecmwf_ifs025"):
+            try:
+                forecasts.append(self.fetch_open_meteo_model(
+                    model, run_id=run_id, target=target,
+                    window_start=spec["window_start"], window_end=spec["window_end"], case_id=spec["case_id"],
+                ))
+            except Exception as exc:
+                self.store.record_failure(source="open_meteo", dataset_id=model, stage="case_capture",
+                                          error_type=type(exc).__name__,
+                                          error_message=redact_secrets(str(exc), self._secrets),
+                                          extra_secrets=self._secrets)
+                forecasts.append({"model": model, "status": "FAIL", "target": []})
         rows = []
         models = {}
         location_key = f"case:{spec['case_id']}:elev_{round(float(resolved['elevation_m']))}m"
@@ -634,14 +643,32 @@ class WeatherCollectorService:
         cwa_dataset = (spec.get("cwa_datasets") or {}).get("short")
         cwa_result = {"forecasts": [], "freshness": {"fresh": False}, "sample_weather_texts": []}
         if cwa_dataset:
-            cwa_result = self.cwa.fetch_township_forecast(
-                dataset_id=cwa_dataset, town_name=resolved["town"], case_id=spec["case_id"]
-            )
-            cwa_rows = list(cwa_result.get("forecasts") or [])
-            rows.extend(cwa_rows)
-            models[f"cwa_{cwa_dataset}"] = cwa_rows
-        observations = self.cwa.fetch_station_observations(case_id=spec["case_id"])
-        first_variables = dict((rows[0].get("variables") if rows else {}) or {})
+            try:
+                cwa_result = self.cwa.fetch_township_forecast(
+                    dataset_id=cwa_dataset, town_name=resolved["town"], case_id=spec["case_id"]
+                )
+                cwa_rows = list(cwa_result.get("forecasts") or [])
+                rows.extend(cwa_rows)
+                models[f"cwa_{cwa_dataset}"] = cwa_rows
+            except Exception as exc:
+                self.store.record_failure(source="cwa", dataset_id=cwa_dataset, stage="case_capture",
+                                          error_type=type(exc).__name__,
+                                          error_message=redact_secrets(str(exc), self._secrets),
+                                          extra_secrets=self._secrets)
+                models[f"cwa_{cwa_dataset}"] = []
+        observations = {"observations": [], "freshness": {"fresh": False}}
+        try:
+            observations = self.cwa.fetch_station_observations(case_id=spec["case_id"])
+        except Exception as exc:
+            self.store.record_failure(source="cwa", dataset_id="O-A0001-001", stage="case_capture",
+                                      error_type=type(exc).__name__,
+                                      error_message=redact_secrets(str(exc), self._secrets),
+                                      extra_secrets=self._secrets)
+        required = ("cloud_cover_pct", "precipitation_mm", "wind_speed_ms", "temperature_c", "relative_humidity_pct")
+        first_variables = {}
+        for name in required:
+            values = [r.get("variables", {}).get(name) for r in rows]
+            first_variables[name] = values[0] if values and all(value is not None for value in values) else None
         payload = {"forecast_rows": rows, "variables": first_variables, "models": models,
                    "station_obs_count": len(observations.get("observations") or []),
                    "station_obs_fresh": bool((observations.get("freshness") or {}).get("fresh")),

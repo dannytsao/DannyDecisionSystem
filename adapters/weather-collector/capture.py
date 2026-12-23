@@ -34,7 +34,15 @@ def capture_snapshot(spec: Mapping[str, Any], slot: str, captured_at: datetime, 
         if stations: row["station_id"] = stations[0].get("station_id")
         rows = [row]
     models = payload.get("models") or {}
-    model_clouds = {name: [r.get("variables", {}).get("cloud_cover_pct") for r in series] for name, series in models.items()}
+    # CWA township rows remain available for comparison, but they do not
+    # publish numeric cloud cover.  Feeding their all-None series into the
+    # guarded decision would incorrectly fail an otherwise complete numeric
+    # forecast.  Weather text is still passed below and remains a safety input.
+    model_clouds = {
+        name: [r.get("variables", {}).get("cloud_cover_pct") for r in series]
+        for name, series in models.items()
+        if not name.startswith("cwa_")
+    }
     expected_hours = int(payload.get("expected_hours") or max([len(x) for x in model_clouds.values()] or [1]))
     model_freshness = {name: bool(v.get("fresh", True)) if isinstance(v, dict) else True for name, v in models.items()}
     station_count = int(payload.get("station_obs_count", 1 if payload.get("station_observations", True) else 0))
