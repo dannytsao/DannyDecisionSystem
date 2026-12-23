@@ -27,6 +27,89 @@ class Stage2WiringTests(unittest.TestCase):
         )
         return rows
 
+    def _fixture_raw(self, dataset_id, *, sent_hours_ago=1, weather_text=None, only_short_point=False):
+        raw = json.loads((Path(__file__).parents[2] / ".." / "tests" / "fixtures" / f"cwa_{dataset_id}_fuxing_trimmed.json").read_text())
+        sent = datetime.now(timezone(timedelta(hours=8))) - timedelta(hours=sent_hours_ago)
+        raw["cwaopendata"]["Sent"] = sent.isoformat()
+        location = raw["cwaopendata"]["Dataset"]["Locations"]["Location"][0]
+        if only_short_point:
+            for element in location["WeatherElement"]:
+                if "Time" not in element:
+                    continue
+                points = [entry for entry in element["Time"] if entry.get("DataTime")]
+                intervals = [entry for entry in element["Time"] if entry.get("StartTime")]
+                if points:
+                    element["Time"] = [dict(points[-1], DataTime="2026-12-27T21:00:00+08:00")]
+                elif intervals:
+                    entry = dict(intervals[0], StartTime="2026-12-27T18:00:00+08:00", EndTime="2026-12-28T00:00:00+08:00")
+                    element["Time"] = [entry]
+                else:
+                    element["Time"] = []
+        if weather_text is not None:
+            for element in location["WeatherElement"]:
+                if element.get("ElementName") != "天氣現象":
+                    continue
+                for entry in element.get("Time") or []:
+                    if entry.get("StartTime") == "2026-12-27T18:00:00+08:00":
+                        entry["ElementValue"]["Weather"] = weather_text
+        return raw
+
+    def _capture_with_real_cwa(self, short_raw, week_raw):
+        place = GazetteerResolver({"places": [{"name": "巴陵", "aliases": ["巴陵"], "latitude": 24.68,
+            "longitude": 121.42, "elevation_m": 1800, "county": "桃園市", "town": "復興區",
+            "township_geocode": "10004070", "source": "FIXTURE_ONLY"}]})
+        spec = create_case("巴陵", "2026-12-27", gazetteer=place,
+                           cwa_locations=[{"LocationName": "復興區", "Geocode": "10004070"}])
+        bodies = {"F-D0047-005": short_raw, "F-D0047-007": week_raw}
+        class Response:
+            status = 200
+            def __init__(self, body): self.body = body
+            def read(self, _max_bytes=None): return json.dumps(self.body, ensure_ascii=False).encode()
+            def getcode(self): return self.status
+            def getheader(self, name, default=None): return default
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+        def urlopen(request, **_kwargs):
+            url = getattr(request, "full_url", str(request))
+            dataset_id = "F-D0047-007" if "F-D0047-007" in url else "F-D0047-005"
+            return Response(bodies[dataset_id])
+        with tempfile.TemporaryDirectory() as d:
+            svc = WeatherCollectorService(env={"DDS_DATA_DIR": d, "DDS_DB_PATH": d + "/db.sqlite3", "DDS_SATELLITE_DIR": d + "/sat"}, urlopen_fn=urlopen)
+            svc.fetch_open_meteo_model = lambda model, **kwargs: {"model": model, "target": [{
+                "time": f"2026-12-27T{20 + hour:02d}:00+08:00", "temperature_c": 12,
+                "relative_humidity_pct": 70, "cloud_cover_pct": 10, "precipitation_mm": 0,
+                "wind_speed_ms": 2} for hour in range(10)]}
+            svc.cwa.fetch_station_observations = lambda **kwargs: {"observations": [{"station_id": "S1"}], "freshness": {"fresh": True}}
+            return svc._capture_case(spec, "D-3", datetime.now(timezone.utc), "ON_TIME")
+
+    def test_capture_real_cwa_union_partial_short_and_week_rain(self):
+        snap = self._capture_with_real_cwa(
+            self._fixture_raw("F-D0047-005", only_short_point=True, weather_text="晴"),
+            self._fixture_raw("F-D0047-007", weather_text="大雨"),
+        )
+        self.assertEqual(snap["data_quality"]["cwa_township_dataset_used"], "F-D0047-005+F-D0047-007")
+        self.assertIn("大雨", snap["decision"]["evidence_refs"]["cwa_weather_texts"])
+        self.assertNotEqual(snap["decision"]["decision"], "GO")
+        self.assertTrue(snap["data_quality"]["cwa_township_available"])
+
+    def test_capture_real_cwa_expired_short_is_excluded(self):
+        snap = self._capture_with_real_cwa(
+            self._fixture_raw("F-D0047-005", sent_hours_ago=48, only_short_point=True, weather_text="大雨"),
+            self._fixture_raw("F-D0047-007", weather_text="晴"),
+        )
+        self.assertEqual(snap["data_quality"]["cwa_township_dataset_used"], "F-D0047-007")
+        self.assertNotIn("大雨", snap["decision"]["evidence_refs"]["cwa_weather_texts"])
+        self.assertEqual(snap["decision"]["decision"], "GO")
+        self.assertEqual(snap["decision"]["confidence"], "MEDIUM")
+
+    def test_capture_real_cwa_expired_week_is_excluded(self):
+        snap = self._capture_with_real_cwa(
+            self._fixture_raw("F-D0047-005", only_short_point=True, weather_text="晴"),
+            self._fixture_raw("F-D0047-007", sent_hours_ago=48, weather_text="大雨"),
+        )
+        self.assertEqual(snap["data_quality"]["cwa_township_dataset_used"], "F-D0047-005")
+        self.assertNotIn("大雨", snap["decision"]["evidence_refs"]["cwa_weather_texts"])
+
     def test_real_cwa_client_interval_rows_have_hash_and_store(self):
         class Response:
             status = 200
