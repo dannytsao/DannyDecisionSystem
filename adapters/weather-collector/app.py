@@ -81,10 +81,10 @@ def _cwa_forecast_rows(
     for row in rows:
         try:
             valid_time = datetime.fromisoformat(str(row.get("valid_time")))
+            if start <= valid_time <= end:
+                selected.append(row)
         except (TypeError, ValueError):
             continue
-        if start <= valid_time <= end:
-            selected.append(row)
     return selected
 
 
@@ -109,11 +109,13 @@ def _cwa_township_available(
     window_end: Optional[str] = None,
 ) -> bool:
     """Only fresh, non-empty township forecasts covering the window provide text risk control."""
-    return bool(
+    available = bool(
         int(result.get("record_count") or 0) > 0
         and (result.get("freshness") or {}).get("fresh") is True
-        and _cwa_forecast_rows(result, window_start=window_start, window_end=window_end)
     )
+    if not available or window_start is None or window_end is None:
+        return available
+    return bool(_cwa_forecast_rows(result, window_start=window_start, window_end=window_end))
 
 
 def _normalize_open_meteo_time(ts_str: str) -> str:
@@ -579,7 +581,7 @@ class WeatherCollectorService:
                 station_obs_count=obs_count,
                 # collect_all has no case-specific township window; preserve its
                 # historical first-12-row behavior and let case capture apply filtering.
-                cwa_weather_texts=_cwa_weather_texts(town_res),
+                cwa_weather_texts=town_res.get("sample_weather_texts") or [],
                 cwa_township_available=_cwa_township_available(town_res),
             )
             self.store.append_decision(dec)
