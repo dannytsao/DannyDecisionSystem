@@ -51,6 +51,7 @@ def capture_snapshot(spec: Mapping[str, Any], slot: str, captured_at: datetime, 
         expected_hours=expected_hours, model_clouds=model_clouds,
         model_freshness=model_freshness, station_obs_fresh=bool(payload.get("station_obs_fresh", True)),
         station_obs_count=station_count, cwa_weather_texts=payload.get("cwa_weather_texts") or [],
+        cwa_township_available=payload.get("cwa_township_available"),
         now_iso=captured_at.isoformat(),
     )
     d = decision.get("decision", "HOLD-DATA")
@@ -58,6 +59,6 @@ def capture_snapshot(spec: Mapping[str, Any], slot: str, captured_at: datetime, 
     return {
         "variables": variables, "forecast_rows": rows, "models": models,
         "decision": dict(decision, decision_class=decision_class),
-        "data_quality": {"coverage_ratio": payload.get("coverage_ratio", 1.0), "missing_variables": [x for x in REQUIRED_VARIABLES if variables[x] is None], "hold_reasons": decision.get("rationale", {}).get("hold_reasons", [])},
+        "data_quality": {"coverage_ratio": payload.get("coverage_ratio", 1.0), "missing_variables": [x for x in REQUIRED_VARIABLES if variables[x] is None], "hold_reasons": decision.get("rationale", {}).get("hold_reasons", []), "cwa_township_available": payload.get("cwa_township_available")},
         "provenance": payload.get("provenance", {"source": "injected_capture_client"}),
     }

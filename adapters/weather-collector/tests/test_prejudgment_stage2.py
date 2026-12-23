@@ -4,7 +4,10 @@ import unittest
 from datetime import datetime, timezone, timedelta
 from unittest.mock import Mock
 
-from app import forecast_days_for_window, WeatherCollectorService, refresh_once
+from app import (
+    forecast_days_for_window, WeatherCollectorService, refresh_once,
+    _cwa_township_available, _cwa_weather_texts,
+)
 from cases import create_case
 from cwa import township_dataset_ids
 from geo import GazetteerResolver
@@ -187,6 +190,30 @@ class Stage2WiringTests(unittest.TestCase):
         risky = capture_snapshot(spec, "D-3", datetime(2026, 12, 24, tzinfo=timezone.utc), FixtureCaptureClient({"D-3": payload}))
         self.assertNotEqual(risky["decision"]["decision"], "GO")
 
+    def test_cwa_mixed_clear_and_rain_text_is_not_cleared_by_clear(self):
+        spec = {"case_id": "C", "window_start": "2026-12-27T20:00:00+08:00", "window_end": "2026-12-28T05:00:00+08:00"}
+        rows = [{"variables": {"cloud_cover_pct": 10}} for _ in range(10)]
+        base = {"models": {"gfs_seamless": rows, "ecmwf_ifs025": rows}, "forecast_rows": rows,
+                "station_obs_fresh": True, "station_obs_count": 1}
+        for texts, expected in ((["晴", "大雨"], "BORDERLINE"), (["晴", "陰短暫雷陣雨"], "BORDERLINE"),
+                                (["晴"], "GO"), (["大雨"], "BORDERLINE"), ([], "GO")):
+            payload = dict(base, cwa_weather_texts=texts, cwa_township_available=True)
+            snap = capture_snapshot(spec, "D-3", datetime(2026, 12, 24, tzinfo=timezone.utc), FixtureCaptureClient({"D-3": payload}))
+            self.assertEqual(snap["decision"]["decision"], expected, texts)
+
+    def test_cwa_failure_flag_is_distinct_from_successful_empty_texts(self):
+        spec = {"case_id": "C", "window_start": "2026-12-27T20:00:00+08:00", "window_end": "2026-12-28T05:00:00+08:00"}
+        rows = [{"variables": {"cloud_cover_pct": 10}} for _ in range(10)]
+        base = {"models": {"gfs_seamless": rows, "ecmwf_ifs025": rows}, "forecast_rows": rows,
+                "station_obs_fresh": True, "station_obs_count": 1, "cwa_weather_texts": []}
+        failed = capture_snapshot(spec, "D-3", datetime(2026, 12, 24, tzinfo=timezone.utc), FixtureCaptureClient({"D-3": dict(base, cwa_township_available=False)}))
+        self.assertFalse(failed["data_quality"]["cwa_township_available"])
+        self.assertEqual(failed["decision"]["confidence"], "LOW")
+        self.assertIn("missing_cwa_township_weather_text_risk_control", failed["decision"]["rationale"]["warnings"])
+        empty_success = capture_snapshot(spec, "D-3", datetime(2026, 12, 24, tzinfo=timezone.utc), FixtureCaptureClient({"D-3": dict(base, cwa_township_available=True)}))
+        self.assertTrue(empty_success["data_quality"]["cwa_township_available"])
+        self.assertEqual(empty_success["decision"]["confidence"], "MEDIUM")
+
     def test_numeric_model_missing_cloud_stays_hold_and_cwa_mutation_is_caught(self):
         spec = {"case_id": "C", "window_start": "2026-12-27T20:00:00+08:00", "window_end": "2026-12-28T05:00:00+08:00"}
         rows = [{"variables": {}} for _ in range(10)]
@@ -221,6 +248,108 @@ class Stage2WiringTests(unittest.TestCase):
             snap = svc._capture_case(spec, "D-3", datetime(2026, 12, 24, tzinfo=timezone.utc), "ON_TIME")
         self.assertTrue(snap["forecast_rows"])
         self.assertEqual(snap["decision"]["decision"], "HOLD-DATA")
+        self.assertFalse(snap["data_quality"]["cwa_township_available"])
+        self.assertIn("missing_cwa_township_weather_text_risk_control", snap["decision"]["rationale"]["warnings"])
+
+    def test_capture_case_extracts_real_cwa_rows_and_marks_risk(self):
+        place = GazetteerResolver({"places": [{"name": "巴陵", "aliases": ["巴陵"], "latitude": 24.68,
+            "longitude": 121.42, "elevation_m": 1800, "county": "桃園市", "town": "復興區",
+            "township_geocode": "10004070", "source": "FIXTURE_ONLY"}]})
+        spec = create_case("巴陵", "2026-12-27", gazetteer=place,
+                           cwa_locations=[{"LocationName": "復興區", "Geocode": "10004070"}])
+        issue_time = (datetime.now(timezone.utc) - timedelta(hours=1)).astimezone(timezone(timedelta(hours=8))).isoformat()
+        raw = {"cwaopendata": {"Sent": issue_time, "Dataset": {"Locations": {"Location": [{
+            "LocationName": "復興區", "Geocode": "10004070", "WeatherElement": [
+                {"ElementName": "溫度", "Time": [
+                    {"DataTime": "2026-12-27T20:00:00+08:00", "ElementValue": {"Temperature": "12"}},
+                    {"DataTime": "2026-12-27T22:00:00+08:00", "ElementValue": {"Temperature": "12"}},
+                ]},
+                {"ElementName": "天氣現象", "Time": [
+                    {"StartTime": "2026-12-27T19:00:00+08:00", "EndTime": "2026-12-27T21:00:00+08:00", "ElementValue": {"Weather": "晴"}},
+                    {"StartTime": "2026-12-27T21:00:00+08:00", "EndTime": "2026-12-27T23:00:00+08:00", "ElementValue": {"Weather": "大雨"}},
+                ]},
+            ]} ]}}}}
+        class Response:
+            status = 200
+            def __init__(self, body): self.body = body
+            def read(self, _max_bytes=None): return json.dumps(self.body, ensure_ascii=False).encode()
+            def getcode(self): return self.status
+            def getheader(self, name, default=None): return default
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+        with tempfile.TemporaryDirectory() as d:
+            svc = WeatherCollectorService(env={"DDS_DATA_DIR": d, "DDS_DB_PATH": d + "/db.sqlite3", "DDS_SATELLITE_DIR": d + "/sat"}, urlopen_fn=lambda *_args, **_kwargs: Response(raw))
+            svc.fetch_open_meteo_model = lambda model, **kwargs: {"model": model, "target": [{
+                "time": f"2026-12-27T{20 + hour:02d}:00+08:00", "temperature_c": 12, "relative_humidity_pct": 70,
+                "cloud_cover_pct": 10, "precipitation_mm": 0, "wind_speed_ms": 2} for hour in range(10)]}
+            svc.cwa.fetch_station_observations = lambda **kwargs: {"observations": [{"station_id": "S1"}], "freshness": {"fresh": True}}
+            snap = svc._capture_case(spec, "D-3", datetime(2026, 12, 24, 12, tzinfo=timezone.utc), "ON_TIME")
+        self.assertEqual(snap["decision"]["evidence_refs"]["cwa_weather_texts"], ["大雨", "晴"])
+        self.assertNotEqual(snap["decision"]["decision"], "GO")
+        self.assertEqual(snap["decision"]["confidence"], "LOW")
+        self.assertTrue(snap["data_quality"]["cwa_township_available"])
+
+    def test_collect_all_marks_cwa_availability_from_records_and_freshness(self):
+        class Response:
+            status = 200
+            def __init__(self, body): self.body = body
+            def read(self, _max_bytes=None): return json.dumps(self.body, ensure_ascii=False).encode()
+            def getcode(self): return self.status
+            def getheader(self, name, default=None): return default
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+        issue_time = (datetime.now(timezone.utc) - timedelta(hours=1)).astimezone(timezone(timedelta(hours=8))).isoformat()
+        raw = {"cwaopendata": {"Sent": issue_time, "Dataset": {"Locations": {"Location": [{
+            "LocationName": "復興區", "Geocode": "10004070", "WeatherElement": [
+                {"ElementName": "溫度", "Time": [{"DataTime": "2026-12-27T20:00:00+08:00", "ElementValue": {"Temperature": "12"}}]},
+                {"ElementName": "天氣現象", "Time": [{"StartTime": "2026-12-27T19:00:00+08:00", "EndTime": "2026-12-27T23:00:00+08:00", "ElementValue": {"Weather": "大雨"}}]},
+            ]} ]}}}}
+        with tempfile.TemporaryDirectory() as d:
+            env = {"DDS_DATA_DIR": d, "DDS_DB_PATH": d + "/db.sqlite3", "DDS_SATELLITE_DIR": d + "/sat", "DDS_COUNTY": "桃園市", "DDS_TOWN": "復興區"}
+            svc = WeatherCollectorService(env=env, urlopen_fn=lambda *_args, **_kwargs: Response(raw))
+            svc.fetch_open_meteo_model = lambda model, **kwargs: {"model": model, "status": "PASS", "acquired_at": datetime.now(timezone.utc).isoformat(), "target": [{"cloud_cover_pct": 10}] * 10}
+            svc.collect_cwa_observations = lambda **kwargs: {"freshness": {"fresh": True}, "selection": {"selected_stations": [{"station_id": "S1"}]}}
+            svc.collect_satellite = lambda **kwargs: {"products": {}}
+            result = svc.collect_all(force=True)
+        self.assertIn("大雨", result["decision"]["evidence_refs"]["cwa_weather_texts"])
+        self.assertTrue(result["decision"]["evidence_refs"]["cwa_township_available"])
+        self.assertNotEqual(result["decision"]["decision"], "GO")
+        self.assertFalse(_cwa_township_available({"status": "FAIL", "record_count": 0, "freshness": {"fresh": False}}))
+        self.assertFalse(_cwa_township_available({"status": "PARTIAL", "record_count": 0, "freshness": {"fresh": True}}))
+        self.assertFalse(_cwa_township_available({"status": "PARTIAL", "record_count": 1, "freshness": {"fresh": False}}))
+
+    def test_cwa_window_filter_handles_long_forecast_and_zero_coverage(self):
+        tz_taipei = timezone(timedelta(hours=8))
+        first = datetime(2026, 12, 24, 20, tzinfo=tz_taipei)
+        night_start = datetime(2026, 12, 27, 20, tzinfo=tz_taipei)
+        rows = []
+        for hour in range(75):
+            valid = first + timedelta(hours=hour)
+            rows.append({"valid_time": valid.isoformat(), "variables": {
+                "weather_text": "大雨" if valid >= night_start else "晴"
+            }})
+        result = {"record_count": len(rows), "freshness": {"fresh": True}, "forecasts": rows}
+        no_window_rows = [
+            {"valid_time": first.isoformat(), "variables": {"weather_text": "晴"}},
+            {"valid_time": (first + timedelta(hours=1)).isoformat(), "variables": {"weather_text": "大雨"}},
+        ]
+        self.assertEqual(_cwa_weather_texts({"forecasts": no_window_rows}), ["大雨", "晴"])
+        night_start_iso = night_start.isoformat()
+        night_end_iso = (night_start + timedelta(hours=9)).isoformat()
+        self.assertEqual(_cwa_weather_texts(result, window_start=night_start_iso, window_end=night_end_iso), ["大雨"])
+        self.assertTrue(_cwa_township_available(result, window_start=night_start_iso, window_end=night_end_iso))
+        clear_end = datetime(2026, 12, 25, 5, tzinfo=tz_taipei).isoformat()
+        self.assertEqual(_cwa_weather_texts(result, window_start=first.isoformat(), window_end=clear_end), ["晴"])
+        empty_start = datetime(2026, 12, 28, 5, tzinfo=tz_taipei).isoformat()
+        empty_end = datetime(2026, 12, 28, 6, tzinfo=tz_taipei).isoformat()
+        self.assertEqual(_cwa_weather_texts(result, window_start=empty_start, window_end=empty_end), [])
+        self.assertFalse(_cwa_township_available(result, window_start=empty_start, window_end=empty_end))
+        stale = dict(result, freshness={"fresh": False})
+        self.assertFalse(_cwa_township_available(stale, window_start=night_start_iso, window_end=night_end_iso))
+        naive = dict(result, forecasts=[{"valid_time": "2026-12-27T20:00:00", "variables": {"weather_text": "大雨"}}])
+        self.assertEqual(_cwa_weather_texts(naive, window_start=night_start_iso, window_end=night_end_iso), [])
+        utc_row = dict(result, forecasts=[{"valid_time": "2026-12-27T12:00:00Z", "variables": {"weather_text": "大雨"}}])
+        self.assertEqual(_cwa_weather_texts(utc_row, window_start=night_start_iso, window_end=night_end_iso), ["大雨"])
 
     def test_capture_case_passes_window_hours_and_short_models_hold(self):
         place = GazetteerResolver({"places": [{"name": "巴陵", "aliases": ["巴陵"], "latitude": 24.68,

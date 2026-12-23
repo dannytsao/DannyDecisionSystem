@@ -122,6 +122,7 @@ def guarded_decision(
     station_obs_fresh: bool,
     station_obs_count: int,
     cwa_weather_texts: Optional[List[str]] = None,
+    cwa_township_available: Optional[bool] = None,
     weights: Optional[Dict[str, float]] = None,
     now_iso: Optional[str] = None,
 ) -> Dict[str, Any]:
@@ -188,7 +189,7 @@ def guarded_decision(
             disagreement_reasons.append(
                 f"cwa_clear_vs_nwp_overcast:nwp_cloud={weighted_cloud}pct"
             )
-        elif has_overcast and not has_clear and weighted_cloud <= CLOUD_GO_MAX_PCT:
+        elif has_overcast and weighted_cloud <= CLOUD_GO_MAX_PCT:
             disagreement_reasons.append(
                 f"cwa_overcast_vs_nwp_clear:nwp_cloud={weighted_cloud}pct"
             )
@@ -213,6 +214,10 @@ def guarded_decision(
         verdict = "BORDERLINE"
         confidence = "LOW"
 
+    missing_cwa_text_control = cwa_township_available is False
+    if missing_cwa_text_control:
+        confidence = "LOW"
+
     return {
         "policy_version": "dds.weather.guarded.v1",
         "case_id": case_id,
@@ -227,12 +232,15 @@ def guarded_decision(
             "station_obs_fresh": station_obs_fresh,
             "station_obs_count": station_obs_count,
             "cwa_weather_texts": cwa_weather_texts or [],
+            "cwa_township_available": cwa_township_available,
         },
         "rationale": {
             "weighted_cloud_pct": weighted_cloud,
             "model_spread_pct": spread_pct,
             "hold_reasons": hold_reasons,
             "disagreement_reasons": disagreement_reasons,
+            "warnings": (["missing_cwa_township_weather_text_risk_control"]
+                         if missing_cwa_text_control else []),
             "weights_used": active_weights,
         },
     }
