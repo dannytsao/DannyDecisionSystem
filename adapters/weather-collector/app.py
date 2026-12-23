@@ -27,7 +27,7 @@ from urllib.parse import urlencode, urlparse
 from backfill import generate_expected_hourly_slots
 from backtest import PointPairingPolicy, run_backtest_report
 from config import CollectorConfig, DEFAULT_EXPECTED_MODELS, DEFAULT_EXPECTED_PAIRINGS, DEFAULT_REQUIRED_VARIABLES, expected_location_keys_for_target, get_secret_values, load_config
-from cwa import CWAClient
+from cwa import CWAClient, township_dataset_ids
 from decision import guarded_decision
 from reliability import (
     CooldownTracker,
@@ -42,6 +42,12 @@ from satellite import acquire_cwa_satellite
 from stations import select_representative_stations
 from storage import AppendOnlyStore
 from snapshots import FileSnapshotStore
+from cases import LEADS
+from scheduler import tick as scheduler_tick
+from capture import capture_snapshot
+from review import build_review
+from scoring import score_pairs
+from compare import compare_case
 
 TZ_TST = timezone(timedelta(hours=8))
 OPEN_METEO_BASE = "https://api.open-meteo.com/v1/forecast"
@@ -64,6 +70,22 @@ def _normalize_open_meteo_time(ts_str: str) -> str:
     if "+" in ts_str or ts_str.endswith("Z"):
         return ts_str
     return f"{ts_str}:00+08:00" if len(ts_str) == 16 else f"{ts_str}+08:00"
+
+
+def forecast_days_for_window(window_end: str, *, now: Optional[datetime] = None) -> int:
+    """Choose Open-Meteo horizon from the requested case window.
+
+    Open-Meteo accepts up to 16 days.  The lower bound keeps same-day cases
+    valid while the upper bound makes an unsupported request fail closed in
+    capture rather than silently using a seven-day response.
+    """
+    end = datetime.fromisoformat(window_end)
+    if end.tzinfo is None: end = end.replace(tzinfo=TZ_TST)
+    current = now or datetime.now(TZ_TST)
+    if current.tzinfo is None: current = current.replace(tzinfo=TZ_TST)
+    end_date = end.astimezone(TZ_TST).date()
+    current_date = current.astimezone(TZ_TST).date()
+    return max(1, min(16, (end_date - current_date).days + 1))
 
 
 class WeatherCollectorService:
@@ -89,9 +111,16 @@ class WeatherCollectorService:
         self._images: Dict[str, Tuple[bytes, str]] = {}
         self.case_store = FileSnapshotStore(self.config.data_dir)
 
-    def fetch_open_meteo_model(self, model: str, *, run_id: str) -> Dict[str, Any]:
+    def fetch_open_meteo_model(
+        self, model: str, *, run_id: str, target=None,
+        window_start: Optional[str] = None, window_end: Optional[str] = None,
+        case_id: Optional[str] = None, now: Optional[datetime] = None,
+    ) -> Dict[str, Any]:
         started_at = utc_now_iso()
-        t = self.config.target
+        t = target or self.config.target
+        effective_window_start = window_start or self.config.window_start
+        effective_window_end = window_end or self.config.window_end
+        effective_case_id = case_id or t.case_id
         params = {
             "latitude": round(t.latitude, 4),
             "longitude": round(t.longitude, 4),
@@ -100,7 +129,7 @@ class WeatherCollectorService:
             "models": model,
             "timezone": "Asia/Taipei",
             "wind_speed_unit": "ms",
-            "forecast_days": 7,
+            "forecast_days": forecast_days_for_window(effective_window_end, now=now),
             "past_days": 1,
         }
         url = OPEN_METEO_BASE + "?" + urlencode(params)
@@ -121,7 +150,7 @@ class WeatherCollectorService:
                 raise ValueError("Missing or mismatched Open-Meteo hourly fields")
 
             expected_slots = generate_expected_hourly_slots(
-                self.config.window_start, self.config.window_end
+                effective_window_start, effective_window_end
             )
             expected_set = set(expected_slots)
             target_rows: List[Dict[str, Any]] = []
@@ -144,10 +173,10 @@ class WeatherCollectorService:
                     "gust_speed_ms": hourly["wind_gusts_10m"][idx],
                 }
                 rec = {
-                    "case_id": t.case_id,
+                    "case_id": effective_case_id,
                     "source": "open_meteo",
                     "model": model,
-                    "location_key": f"case:{t.case_id}:elev_{int(round(t.elevation_m))}m",
+                    "location_key": f"case:{effective_case_id}:elev_{int(round(t.elevation_m))}m",
                     "issue_time": None,
                     "run_time": None,  # Open-Meteo does not expose authoritative model_init_utc
                     "valid_time": valid_time,
@@ -333,9 +362,10 @@ class WeatherCollectorService:
 
     def collect_cwa_township_forecast(self, *, run_id: str) -> Dict[str, Any]:
         started_at = utc_now_iso()
+        dataset_id = township_dataset_ids(self.config.target.county)["short"]
         try:
             res = self.cwa.fetch_township_forecast(
-                dataset_id="F-D0047-013",
+                dataset_id=dataset_id,
                 town_name=self.config.target.town,
                 case_id=self.config.target.case_id,
             )
@@ -356,7 +386,7 @@ class WeatherCollectorService:
                 started_at=started_at,
                 finished_at=utc_now_iso(),
                 source=res["meta"]["source_label"],
-                dataset_id="F-D0047-013",
+                dataset_id=dataset_id,
                 status=status,
                 records_inserted=inserted,
                 records_deduplicated=deduped,
@@ -366,7 +396,7 @@ class WeatherCollectorService:
             )
             return {
                 "status": status,
-                "dataset_id": "F-D0047-013",
+                "dataset_id": dataset_id,
                 "town_name": res["town_name"],
                 "issue_time": res["issue_time"],
                 "acquired_at": res["acquired_at"],
@@ -381,7 +411,7 @@ class WeatherCollectorService:
             err_safe = redact_secrets(str(exc), self._secrets)
             self.store.record_failure(
                 source="cwa",
-                dataset_id="F-D0047-013",
+                dataset_id=dataset_id,
                 stage="fetch",
                 error_type=type(exc).__name__,
                 error_message=err_safe,
@@ -392,12 +422,12 @@ class WeatherCollectorService:
                 started_at=started_at,
                 finished_at=utc_now_iso(),
                 source="cwa",
-                dataset_id="F-D0047-013",
+                dataset_id=dataset_id,
                 status="FAIL",
                 error=err_safe,
                 extra_secrets=self._secrets,
             )
-            return {"status": "FAIL", "dataset_id": "F-D0047-013", "error": err_safe}
+            return {"status": "FAIL", "dataset_id": dataset_id, "error": err_safe}
 
     def collect_satellite(self, *, run_id: str) -> Dict[str, Any]:
         started_at = utc_now_iso()
@@ -569,6 +599,99 @@ class WeatherCollectorService:
             expected_pairings=DEFAULT_EXPECTED_PAIRINGS,
         )
 
+    def _capture_case(self, spec: Dict[str, Any], slot: str, captured_at: datetime, timing: str) -> Dict[str, Any]:
+        """Capture callback used by the scheduler for the configured case.
+
+        The normal service acquisition remains the source of truth; this
+        adapter only reshapes its latest rows into the immutable snapshot
+        contract.  Missing rows are retained as missing and therefore produce
+        HOLD/INCOMPLETE rather than a synthetic forecast.
+        """
+        resolved = spec.get("resolved") or {}
+        target = __import__("config", fromlist=["TargetLocation"]).TargetLocation(
+            case_id=spec["case_id"], region_label=spec.get("place_query", "case"),
+            county=resolved["county"], town=resolved["town"],
+            latitude=float(resolved["latitude"]), longitude=float(resolved["longitude"]),
+            elevation_m=float(resolved["elevation_m"]), coord_precision="private_exact", elevation_source="case_spec",
+        )
+        run_id = f"case-{spec['case_id']}-{slot}-{int(captured_at.timestamp())}"
+        forecasts = []
+        for model in ("gfs_seamless", "ecmwf_ifs025"):
+            try:
+                forecasts.append(self.fetch_open_meteo_model(
+                    model, run_id=run_id, target=target,
+                    window_start=spec["window_start"], window_end=spec["window_end"], case_id=spec["case_id"],
+                ))
+            except Exception as exc:
+                self.store.record_failure(source="open_meteo", dataset_id=model, stage="case_capture",
+                                          error_type=type(exc).__name__,
+                                          error_message=redact_secrets(str(exc), self._secrets),
+                                          extra_secrets=self._secrets)
+                forecasts.append({"model": model, "status": "FAIL", "target": []})
+        rows = []
+        models = {}
+        location_key = f"case:{spec['case_id']}:elev_{round(float(resolved['elevation_m']))}m"
+        for forecast in forecasts:
+            model = forecast.get("model")
+            target_rows = [{"case_id": spec["case_id"], "model": model,
+                            "location_key": location_key, "valid_time": r.get("time"),
+                            "variables": {k: v for k, v in r.items() if k != "time"}}
+                           for r in (forecast.get("target") or [])]
+            models[model] = target_rows
+            rows.extend(target_rows)
+
+        cwa_dataset = (spec.get("cwa_datasets") or {}).get("short")
+        cwa_result = {"forecasts": [], "freshness": {"fresh": False}, "sample_weather_texts": []}
+        if cwa_dataset:
+            try:
+                cwa_result = self.cwa.fetch_township_forecast(
+                    dataset_id=cwa_dataset, town_name=resolved["town"], case_id=spec["case_id"]
+                )
+                cwa_rows = list(cwa_result.get("forecasts") or [])
+                rows.extend(cwa_rows)
+                models[f"cwa_{cwa_dataset}"] = cwa_rows
+            except Exception as exc:
+                self.store.record_failure(source="cwa", dataset_id=cwa_dataset, stage="case_capture",
+                                          error_type=type(exc).__name__,
+                                          error_message=redact_secrets(str(exc), self._secrets),
+                                          extra_secrets=self._secrets)
+                models[f"cwa_{cwa_dataset}"] = []
+        observations = {"observations": [], "freshness": {"fresh": False}}
+        try:
+            observations = self.cwa.fetch_station_observations(case_id=spec["case_id"])
+        except Exception as exc:
+            self.store.record_failure(source="cwa", dataset_id="O-A0001-001", stage="case_capture",
+                                      error_type=type(exc).__name__,
+                                      error_message=redact_secrets(str(exc), self._secrets),
+                                      extra_secrets=self._secrets)
+        required = ("cloud_cover_pct", "precipitation_mm", "wind_speed_ms", "temperature_c", "relative_humidity_pct")
+        first_variables = {}
+        numeric_rows = [r for model, series in models.items() if not model.startswith("cwa_") for r in series]
+        for name in required:
+            values = [r.get("variables", {}).get(name) for r in numeric_rows]
+            first_variables[name] = values[0] if values and all(value is not None for value in values) else None
+        payload = {"forecast_rows": rows, "variables": first_variables, "models": models,
+                   "expected_hours": len(generate_expected_hourly_slots(spec["window_start"], spec["window_end"])),
+                   "station_obs_count": len(observations.get("observations") or []),
+                   "station_obs_fresh": bool((observations.get("freshness") or {}).get("fresh")),
+                   "cwa_weather_texts": cwa_result.get("sample_weather_texts", [])}
+        return capture_snapshot(spec, slot, captured_at, type("ServiceCapture", (), {"fetch": lambda _self, *_args: payload})())
+
+    def tick_cases(self, *, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
+        """Run due case slots; no-op when no locally persisted cases exist."""
+        root = self.config.data_dir / "cases"
+        if not root.exists(): return []
+        current = now or datetime.now(TZ_TST)
+        out: List[Dict[str, Any]] = []
+        for case_dir in sorted(p for p in root.iterdir() if p.is_dir()):
+            try:
+                spec = self.case_store.get_spec(case_dir.name)
+                out.extend(scheduler_tick(spec, self.case_store, current, self._capture_case))
+            except Exception as exc:
+                out.append({"case_id": case_dir.name, "status": "INTEGRITY_FAIL",
+                            "error": redact_secrets(str(exc), self._secrets)})
+        return out
+
 
 def make_handler(service: WeatherCollectorService):
     class Handler(BaseHTTPRequestHandler):
@@ -623,6 +746,13 @@ def make_handler(service: WeatherCollectorService):
                     try:
                         if len(parts) == 2: return self.send_json(200, service.case_store.public_spec(case_id))
                         if parts[2] == "snapshots": return self.send_json(200, {"snapshots": service.case_store.list(case_id)})
+                        if parts[2] in ("score", "review"):
+                            spec = service.case_store.get_spec(case_id)
+                            snaps = [service.case_store.get(case_id+":"+s) for s in service.case_store.list(case_id)]
+                            observations = service.store.query_observations(case_id=case_id)
+                            compared = compare_case(spec, snaps, observations)
+                            if parts[2] == "score": return self.send_json(200, compared)
+                            return self.send_json(200, build_review(spec, compared.get("scores", [])))
                         if parts[2] == "export": return self.send_json(200, {"spec": service.case_store.public_spec(case_id), "snapshots":[service.case_store.get(case_id+":"+s) for s in service.case_store.list(case_id)], "events":service.case_store.read_events(case_id)})
                     except (KeyError, FileNotFoundError, ValueError): return self.send_json(404, {"error":"case not found"})
             if path == "/health":
@@ -669,6 +799,8 @@ def make_handler(service: WeatherCollectorService):
             if path in ("/cases", "/cases/tick"):
                 # Write endpoints are intentionally disabled until an owner-approved token is configured.
                 return self.send_json(403, {"error": "case write endpoints disabled; use cases_cli.py locally"})
+            if path.startswith("/cases/") and path.endswith("/outcome"):
+                return self.send_json(403, {"error": "outcome write endpoint disabled; use cases_cli.py locally"})
             return self.send_json(404, {"error": "not found"})
 
     return Handler
@@ -683,21 +815,32 @@ def create_server(
     return ThreadingHTTPServer((host, bind_port), make_handler(service))
 
 
+def refresh_once(service: WeatherCollectorService) -> List[Dict[str, Any]]:
+    """Run one background refresh cycle, including due case snapshots."""
+    service.collect_all(force=True)
+    return service.tick_cases()
+
+
+def run_refresh_loop(service: WeatherCollectorService, *, sleep_fn: Callable[[float], None] = time.sleep,
+                     iterations: Optional[int] = None) -> None:
+    """Run the background refresh loop with injectable timing for offline tests."""
+    count = 0
+    while iterations is None or count < iterations:
+        refresh_once(service)
+        count += 1
+        if iterations is None or count < iterations:
+            sleep_fn(service.config.refresh_interval_seconds)
+
+
 if __name__ == "__main__":  # pragma: no cover
     svc = WeatherCollectorService()
 
     def _refresh_loop() -> None:
         while True:
             try:
-                svc.collect_all(force=True)
+                run_refresh_loop(svc, iterations=1)
             except Exception as exc:
-                print(
-                    json.dumps(
-                        {"event": "refresh_error", "error": redact_secrets(str(exc), svc._secrets)},
-                        ensure_ascii=False,
-                    ),
-                    flush=True,
-                )
+                print(json.dumps({"event": "refresh_error", "error": redact_secrets(str(exc), svc._secrets)}, ensure_ascii=False), flush=True)
             time.sleep(svc.config.refresh_interval_seconds)
 
     threading.Thread(target=_refresh_loop, daemon=True).start()
