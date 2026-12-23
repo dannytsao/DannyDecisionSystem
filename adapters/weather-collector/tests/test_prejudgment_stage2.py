@@ -10,11 +10,12 @@ from app import (
     _cwa_township_available, _cwa_weather_texts,
 )
 from cases import create_case
-from cwa import township_dataset_ids, parse_township_forecast
+from cwa import township_dataset_ids, parse_township_forecast, CWAClient
 from geo import GazetteerResolver
 from geo import GeoResolutionError
 from compare import compare_case
 from capture import capture_snapshot, FixtureCaptureClient
+from storage import AppendOnlyStore
 
 
 class Stage2WiringTests(unittest.TestCase):
@@ -25,6 +26,27 @@ class Stage2WiringTests(unittest.TestCase):
             payload_sha256="fixture", source_meta={"source_label": "fixture"}, case_id="fixture",
         )
         return rows
+
+    def test_real_cwa_client_interval_rows_have_hash_and_store(self):
+        class Response:
+            status = 200
+            def __init__(self, body): self.body = body
+            def read(self, _max_bytes=None): return json.dumps(self.body, ensure_ascii=False).encode()
+            def getcode(self): return self.status
+            def getheader(self, name, default=None): return default
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+        for dataset_id in ("F-D0047-005", "F-D0047-007"):
+            raw = json.loads((Path(__file__).parents[2] / ".." / "tests" / "fixtures" / f"cwa_{dataset_id}_fuxing_trimmed.json").read_text())
+            client = CWAClient(env={}, urlopen_fn=lambda *_args, body=raw, **_kwargs: Response(body))
+            result = client.fetch_township_forecast(dataset_id=dataset_id, town_name="復興區", case_id="fixture", max_age_seconds=10**9)
+            self.assertTrue(result["forecasts"])
+            if dataset_id == "F-D0047-007":
+                self.assertTrue(all(row.get("payload_sha256") for row in result["forecasts"]))
+            with tempfile.TemporaryDirectory() as d:
+                store = AppendOnlyStore(Path(d) / "store.sqlite3")
+                inserted, _ = store.append_forecast(result["forecasts"][0])
+                self.assertTrue(inserted)
 
     def test_real_shape_fixtures_use_interval_overlap(self):
         from app import _cwa_forecast_rows
