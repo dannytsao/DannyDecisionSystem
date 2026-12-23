@@ -66,6 +66,23 @@ OPEN_METEO_FIELDS = [
 ]
 
 
+def _cwa_weather_texts(result: Dict[str, Any]) -> List[str]:
+    """Extract township weather text from normalized CWA forecast rows."""
+    return sorted({
+        (row.get("variables") or {}).get("weather_text")
+        for row in (result.get("forecasts") or [])[:12]
+        if (row.get("variables") or {}).get("weather_text")
+    })
+
+
+def _cwa_township_available(result: Dict[str, Any]) -> bool:
+    """Only fresh, non-empty township forecasts provide text risk control."""
+    return bool(
+        int(result.get("record_count") or 0) > 0
+        and (result.get("freshness") or {}).get("fresh") is True
+    )
+
+
 def _normalize_open_meteo_time(ts_str: str) -> str:
     if "+" in ts_str or ts_str.endswith("Z"):
         return ts_str
@@ -403,9 +420,7 @@ class WeatherCollectorService:
                 "freshness": res["freshness"],
                 "record_count": res["record_count"],
                 "persisted": {"inserted": inserted, "deduplicated": deduped},
-                "sample_weather_texts": sorted(
-                    {r["variables"].get("weather_text") for r in res["forecasts"][:12] if r["variables"].get("weather_text")}
-                ),
+                "sample_weather_texts": _cwa_weather_texts(res),
             }
         except Exception as exc:
             err_safe = redact_secrets(str(exc), self._secrets)
@@ -530,7 +545,7 @@ class WeatherCollectorService:
                 station_obs_fresh=obs_fresh,
                 station_obs_count=obs_count,
                 cwa_weather_texts=town_res.get("sample_weather_texts") or [],
-                cwa_township_available=town_res.get("status") != "FAIL",
+                cwa_township_available=_cwa_township_available(town_res),
             )
             self.store.append_decision(dec)
 
@@ -675,8 +690,8 @@ class WeatherCollectorService:
                    "expected_hours": len(generate_expected_hourly_slots(spec["window_start"], spec["window_end"])),
                    "station_obs_count": len(observations.get("observations") or []),
                    "station_obs_fresh": bool((observations.get("freshness") or {}).get("fresh")),
-                   "cwa_weather_texts": cwa_result.get("sample_weather_texts", []),
-                   "cwa_township_available": cwa_result.get("status") != "FAIL"}
+                   "cwa_weather_texts": _cwa_weather_texts(cwa_result),
+                   "cwa_township_available": _cwa_township_available(cwa_result)}
         return capture_snapshot(spec, slot, captured_at, type("ServiceCapture", (), {"fetch": lambda _self, *_args: payload})())
 
     def tick_cases(self, *, now: Optional[datetime] = None) -> List[Dict[str, Any]]:

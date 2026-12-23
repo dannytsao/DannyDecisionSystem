@@ -187,7 +187,7 @@ class Stage2WiringTests(unittest.TestCase):
         risky = capture_snapshot(spec, "D-3", datetime(2026, 12, 24, tzinfo=timezone.utc), FixtureCaptureClient({"D-3": payload}))
         self.assertNotEqual(risky["decision"]["decision"], "GO")
 
-    def test_cwa_mixed_clear_and_rain_text_is_not_cleared_by晴(self):
+    def test_cwa_mixed_clear_and_rain_text_is_not_cleared_by_clear(self):
         spec = {"case_id": "C", "window_start": "2026-12-27T20:00:00+08:00", "window_end": "2026-12-28T05:00:00+08:00"}
         rows = [{"variables": {"cloud_cover_pct": 10}} for _ in range(10)]
         base = {"models": {"gfs_seamless": rows, "ecmwf_ifs025": rows}, "forecast_rows": rows,
@@ -245,6 +245,59 @@ class Stage2WiringTests(unittest.TestCase):
             snap = svc._capture_case(spec, "D-3", datetime(2026, 12, 24, tzinfo=timezone.utc), "ON_TIME")
         self.assertTrue(snap["forecast_rows"])
         self.assertEqual(snap["decision"]["decision"], "HOLD-DATA")
+        self.assertFalse(snap["data_quality"]["cwa_township_available"])
+        self.assertIn("missing_cwa_township_weather_text_risk_control", snap["decision"]["rationale"]["warnings"])
+
+    def test_capture_case_extracts_real_cwa_rows_and_marks_risk(self):
+        place = GazetteerResolver({"places": [{"name": "巴陵", "aliases": ["巴陵"], "latitude": 24.68,
+            "longitude": 121.42, "elevation_m": 1800, "county": "桃園市", "town": "復興區",
+            "township_geocode": "10004070", "source": "FIXTURE_ONLY"}]})
+        spec = create_case("巴陵", "2026-12-27", gazetteer=place,
+                           cwa_locations=[{"LocationName": "復興區", "Geocode": "10004070"}])
+        raw = {"cwaopendata": {"Sent": "2026-12-23T15:00:00+08:00", "Dataset": {"Locations": {"Location": [{
+            "LocationName": "復興區", "Geocode": "10004070", "WeatherElement": [
+                {"ElementName": "溫度", "Time": [
+                    {"DataTime": "2026-12-27T20:00:00+08:00", "ElementValue": {"Temperature": "12"}},
+                    {"DataTime": "2026-12-27T22:00:00+08:00", "ElementValue": {"Temperature": "12"}},
+                ]},
+                {"ElementName": "天氣現象", "Time": [
+                    {"StartTime": "2026-12-27T19:00:00+08:00", "EndTime": "2026-12-27T21:00:00+08:00", "ElementValue": {"Weather": "晴"}},
+                    {"StartTime": "2026-12-27T21:00:00+08:00", "EndTime": "2026-12-27T23:00:00+08:00", "ElementValue": {"Weather": "大雨"}},
+                ]},
+            ]} ]}}}}
+        class Response:
+            status = 200
+            def __init__(self, body): self.body = body
+            def read(self, _max_bytes=None): return json.dumps(self.body, ensure_ascii=False).encode()
+            def getcode(self): return self.status
+            def getheader(self, name, default=None): return default
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+        with tempfile.TemporaryDirectory() as d:
+            svc = WeatherCollectorService(env={"DDS_DATA_DIR": d, "DDS_DB_PATH": d + "/db.sqlite3", "DDS_SATELLITE_DIR": d + "/sat"}, urlopen_fn=lambda *_args, **_kwargs: Response(raw))
+            svc.fetch_open_meteo_model = lambda model, **kwargs: {"model": model, "target": [{
+                "time": f"2026-12-27T{20 + hour:02d}:00+08:00", "temperature_c": 12, "relative_humidity_pct": 70,
+                "cloud_cover_pct": 10, "precipitation_mm": 0, "wind_speed_ms": 2} for hour in range(10)]}
+            svc.cwa.fetch_station_observations = lambda **kwargs: {"observations": [{"station_id": "S1"}], "freshness": {"fresh": True}}
+            snap = svc._capture_case(spec, "D-3", datetime(2026, 12, 24, 12, tzinfo=timezone.utc), "ON_TIME")
+        self.assertEqual(snap["decision"]["evidence_refs"]["cwa_weather_texts"], ["大雨", "晴"])
+        self.assertNotEqual(snap["decision"]["decision"], "GO")
+        self.assertEqual(snap["decision"]["confidence"], "LOW")
+        self.assertTrue(snap["data_quality"]["cwa_township_available"])
+
+    def test_collect_all_marks_cwa_availability_from_records_and_freshness(self):
+        with tempfile.TemporaryDirectory() as d:
+            svc = WeatherCollectorService(env={"DDS_DATA_DIR": d, "DDS_DB_PATH": d + "/db.sqlite3", "DDS_SATELLITE_DIR": d + "/sat"})
+            svc.fetch_open_meteo_model = lambda model, **kwargs: {"model": model, "status": "PASS", "acquired_at": datetime.now(timezone.utc).isoformat(), "target": [{"cloud_cover_pct": 10}] * 10}
+            svc.collect_cwa_observations = lambda **kwargs: {"freshness": {"fresh": True}, "selection": {"selected_stations": [{"station_id": "S1"}]}}
+            svc.collect_satellite = lambda **kwargs: {"products": {}}
+            svc.collect_cwa_township_forecast = lambda **kwargs: {"record_count": 0, "freshness": {"fresh": True}, "forecasts": [], "sample_weather_texts": [], "status": "PARTIAL"}
+            failed = svc.collect_all(force=True)
+            self.assertFalse(failed["decision"]["evidence_refs"]["cwa_township_available"])
+            svc._cache = {}
+            svc.collect_cwa_township_forecast = lambda **kwargs: {"record_count": 1, "freshness": {"fresh": True}, "forecasts": [{"variables": {"weather_text": "晴"}}], "sample_weather_texts": ["晴"], "status": "PASS"}
+            success = svc.collect_all(force=True)
+        self.assertTrue(success["decision"]["evidence_refs"]["cwa_township_available"])
 
     def test_capture_case_passes_window_hours_and_short_models_hold(self):
         place = GazetteerResolver({"places": [{"name": "巴陵", "aliases": ["巴陵"], "latitude": 24.68,
