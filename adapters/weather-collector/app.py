@@ -66,20 +66,53 @@ OPEN_METEO_FIELDS = [
 ]
 
 
-def _cwa_weather_texts(result: Dict[str, Any]) -> List[str]:
-    """Extract township weather text from normalized CWA forecast rows."""
+def _cwa_forecast_rows(
+    result: Dict[str, Any],
+    *,
+    window_start: Optional[str] = None,
+    window_end: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    rows = list(result.get("forecasts") or [])
+    if window_start is None or window_end is None:
+        return rows[:12]
+    start = datetime.fromisoformat(window_start)
+    end = datetime.fromisoformat(window_end)
+    selected = []
+    for row in rows:
+        try:
+            valid_time = datetime.fromisoformat(str(row.get("valid_time")))
+        except (TypeError, ValueError):
+            continue
+        if start <= valid_time <= end:
+            selected.append(row)
+    return selected
+
+
+def _cwa_weather_texts(
+    result: Dict[str, Any],
+    *,
+    window_start: Optional[str] = None,
+    window_end: Optional[str] = None,
+) -> List[str]:
+    """Extract township weather text from rows inside the target window."""
     return sorted({
         (row.get("variables") or {}).get("weather_text")
-        for row in (result.get("forecasts") or [])[:12]
+        for row in _cwa_forecast_rows(result, window_start=window_start, window_end=window_end)
         if (row.get("variables") or {}).get("weather_text")
     })
 
 
-def _cwa_township_available(result: Dict[str, Any]) -> bool:
-    """Only fresh, non-empty township forecasts provide text risk control."""
+def _cwa_township_available(
+    result: Dict[str, Any],
+    *,
+    window_start: Optional[str] = None,
+    window_end: Optional[str] = None,
+) -> bool:
+    """Only fresh, non-empty township forecasts covering the window provide text risk control."""
     return bool(
         int(result.get("record_count") or 0) > 0
         and (result.get("freshness") or {}).get("fresh") is True
+        and _cwa_forecast_rows(result, window_start=window_start, window_end=window_end)
     )
 
 
@@ -544,7 +577,9 @@ class WeatherCollectorService:
                 model_freshness=model_freshness,
                 station_obs_fresh=obs_fresh,
                 station_obs_count=obs_count,
-                cwa_weather_texts=town_res.get("sample_weather_texts") or [],
+                # collect_all has no case-specific township window; preserve its
+                # historical first-12-row behavior and let case capture apply filtering.
+                cwa_weather_texts=_cwa_weather_texts(town_res),
                 cwa_township_available=_cwa_township_available(town_res),
             )
             self.store.append_decision(dec)
@@ -690,8 +725,12 @@ class WeatherCollectorService:
                    "expected_hours": len(generate_expected_hourly_slots(spec["window_start"], spec["window_end"])),
                    "station_obs_count": len(observations.get("observations") or []),
                    "station_obs_fresh": bool((observations.get("freshness") or {}).get("fresh")),
-                   "cwa_weather_texts": _cwa_weather_texts(cwa_result),
-                   "cwa_township_available": _cwa_township_available(cwa_result)}
+                   "cwa_weather_texts": _cwa_weather_texts(
+                       cwa_result, window_start=spec["window_start"], window_end=spec["window_end"]
+                   ),
+                   "cwa_township_available": _cwa_township_available(
+                       cwa_result, window_start=spec["window_start"], window_end=spec["window_end"]
+                   )}
         return capture_snapshot(spec, slot, captured_at, type("ServiceCapture", (), {"fetch": lambda _self, *_args: payload})())
 
     def tick_cases(self, *, now: Optional[datetime] = None) -> List[Dict[str, Any]]:

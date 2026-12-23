@@ -4,7 +4,10 @@ import unittest
 from datetime import datetime, timezone, timedelta
 from unittest.mock import Mock
 
-from app import forecast_days_for_window, WeatherCollectorService, refresh_once
+from app import (
+    forecast_days_for_window, WeatherCollectorService, refresh_once,
+    _cwa_township_available, _cwa_weather_texts,
+)
 from cases import create_case
 from cwa import township_dataset_ids
 from geo import GazetteerResolver
@@ -254,7 +257,8 @@ class Stage2WiringTests(unittest.TestCase):
             "township_geocode": "10004070", "source": "FIXTURE_ONLY"}]})
         spec = create_case("巴陵", "2026-12-27", gazetteer=place,
                            cwa_locations=[{"LocationName": "復興區", "Geocode": "10004070"}])
-        raw = {"cwaopendata": {"Sent": "2026-12-23T15:00:00+08:00", "Dataset": {"Locations": {"Location": [{
+        issue_time = (datetime.now(timezone.utc) - timedelta(hours=1)).astimezone(timezone(timedelta(hours=8))).isoformat()
+        raw = {"cwaopendata": {"Sent": issue_time, "Dataset": {"Locations": {"Location": [{
             "LocationName": "復興區", "Geocode": "10004070", "WeatherElement": [
                 {"ElementName": "溫度", "Time": [
                     {"DataTime": "2026-12-27T20:00:00+08:00", "ElementValue": {"Temperature": "12"}},
@@ -298,6 +302,30 @@ class Stage2WiringTests(unittest.TestCase):
             svc.collect_cwa_township_forecast = lambda **kwargs: {"record_count": 1, "freshness": {"fresh": True}, "forecasts": [{"variables": {"weather_text": "晴"}}], "sample_weather_texts": ["晴"], "status": "PASS"}
             success = svc.collect_all(force=True)
         self.assertTrue(success["decision"]["evidence_refs"]["cwa_township_available"])
+
+    def test_cwa_window_filter_handles_long_forecast_and_zero_coverage(self):
+        tz_taipei = timezone(timedelta(hours=8))
+        first = datetime(2026, 12, 24, 20, tzinfo=tz_taipei)
+        night_start = datetime(2026, 12, 27, 20, tzinfo=tz_taipei)
+        rows = []
+        for hour in range(75):
+            valid = first + timedelta(hours=hour)
+            rows.append({"valid_time": valid.isoformat(), "variables": {
+                "weather_text": "大雨" if valid >= night_start else "晴"
+            }})
+        result = {"record_count": len(rows), "freshness": {"fresh": True}, "forecasts": rows}
+        night_start_iso = night_start.isoformat()
+        night_end_iso = (night_start + timedelta(hours=9)).isoformat()
+        self.assertEqual(_cwa_weather_texts(result, window_start=night_start_iso, window_end=night_end_iso), ["大雨"])
+        self.assertTrue(_cwa_township_available(result, window_start=night_start_iso, window_end=night_end_iso))
+        clear_end = datetime(2026, 12, 25, 5, tzinfo=tz_taipei).isoformat()
+        self.assertEqual(_cwa_weather_texts(result, window_start=first.isoformat(), window_end=clear_end), ["晴"])
+        empty_start = datetime(2026, 12, 28, 5, tzinfo=tz_taipei).isoformat()
+        empty_end = datetime(2026, 12, 28, 6, tzinfo=tz_taipei).isoformat()
+        self.assertEqual(_cwa_weather_texts(result, window_start=empty_start, window_end=empty_end), [])
+        self.assertFalse(_cwa_township_available(result, window_start=empty_start, window_end=empty_end))
+        stale = dict(result, freshness={"fresh": False})
+        self.assertFalse(_cwa_township_available(stale, window_start=night_start_iso, window_end=night_end_iso))
 
     def test_capture_case_passes_window_hours_and_short_models_hold(self):
         place = GazetteerResolver({"places": [{"name": "巴陵", "aliases": ["巴陵"], "latitude": 24.68,
