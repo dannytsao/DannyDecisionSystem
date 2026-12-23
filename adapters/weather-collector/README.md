@@ -52,6 +52,16 @@ Scope: `adapters/weather-collector/**` only. No modifications to DDS Runtime, LI
 
 ## Running Locally & Testing
 
+### 預判驗證迴圈
+
+`cases_cli.py create "拉拉山巴陵鐵塔" 2026-12-27 --gazetteer evidence/places.example.json --stations stations.json --data-dir data` 會以自備地名表解析已由偉偉確認的公開座標（Wikipedia/OpenStreetMap，線上重查仍未驗證），並以注入的站點 fixture 選代表站；缺站點時不會偽造代表站。`tick` 可經 `DDS_CAPTURE_FIXTURE` 注入離線預報 client，快照包含五項變數與 WP-08 GO/HOLD/NO-GO 決策；D-7、D-3、D-0 分別為 -168、-72、-8 小時，錯過時點標記 `LATE_CATCHUP` 或 `MISSED`，補抓不列入準時聚合。
+
+窗口結束後可用 `cases_cli.py compare CASE --observations evidence/prejudgment_observations_fixture.json` 執行離線比對，再用 `review` 產生固定九段 JSON/Markdown 檢討。若 forecast rows 帶有 WP-07 的 case/model/location/valid_time 欄位，compare 會保留 `run_backtest_report` 的嚴格配對報告；缺觀測或預報時回 `INCOMPLETE`，絕不以預報代替觀測。雲量沒有可配對的官方測站真值，評分一律 `N/A`，可另存使用者結果做事後補評。
+
+評分使用容忍範圍與加權規則；雲量方案 A 永遠標 `N/A`，不進官方評分分母，只有降雨、風速、溫度、濕度四變數正規化計分。不足 30 個獨立、準時、完整案例時聚合狀態固定為 `INSUFFICIENT_CASES`，不宣稱達標，亦不自動改權重。檢討報告固定九段並可輸出 JSON/Markdown。
+
+本機排程可使用 `launchd/com.dds.weather-cases.tick.plist.example`（請改成絕對路徑）。備份工具目前只有 `cases_cli.py export`，輸出含雜湊的完整包；私有 repo 定期備份介面尚未接線，尚未使用 token 或網路寫入。Render 免費層的檔案系統會在重啟、部署或休眠喚醒後遺失，因此不能保證七天保存；需本機常駐、持久碟或日後經偉偉核准的備份接線。
+
 ```bash
 # Run unit, integration, redaction, and restart-persistence tests
 python3 -m unittest discover -s adapters/weather-collector/tests -v

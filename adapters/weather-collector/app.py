@@ -41,6 +41,7 @@ from reliability import (
 from satellite import acquire_cwa_satellite
 from stations import select_representative_stations
 from storage import AppendOnlyStore
+from snapshots import FileSnapshotStore
 
 TZ_TST = timezone(timedelta(hours=8))
 OPEN_METEO_BASE = "https://api.open-meteo.com/v1/forecast"
@@ -86,6 +87,7 @@ class WeatherCollectorService:
         self._last_good_forecasts: Dict[str, Dict[str, Any]] = {}
         self._last_station_metadata: Dict[str, Dict[str, Any]] = {}
         self._images: Dict[str, Tuple[bytes, str]] = {}
+        self.case_store = FileSnapshotStore(self.config.data_dir)
 
     def fetch_open_meteo_model(self, model: str, *, run_id: str) -> Dict[str, Any]:
         started_at = utc_now_iso()
@@ -610,6 +612,19 @@ def make_handler(service: WeatherCollectorService):
 
         def do_GET(self) -> None:
             path = urlparse(self.path).path
+            if path == "/cases":
+                root = service.config.data_dir / "cases"
+                ids = sorted(p.name for p in root.iterdir() if p.is_dir()) if root.exists() else []
+                return self.send_json(200, {"cases": ids})
+            if path.startswith("/cases/"):
+                parts = path.strip("/").split("/")
+                if len(parts) >= 2:
+                    case_id = parts[1]
+                    try:
+                        if len(parts) == 2: return self.send_json(200, service.case_store.public_spec(case_id))
+                        if parts[2] == "snapshots": return self.send_json(200, {"snapshots": service.case_store.list(case_id)})
+                        if parts[2] == "export": return self.send_json(200, {"spec": service.case_store.public_spec(case_id), "snapshots":[service.case_store.get(case_id+":"+s) for s in service.case_store.list(case_id)], "events":service.case_store.read_events(case_id)})
+                    except (KeyError, FileNotFoundError, ValueError): return self.send_json(404, {"error":"case not found"})
             if path == "/health":
                 return self.send_json(
                     200,
@@ -647,6 +662,13 @@ def make_handler(service: WeatherCollectorService):
                 if key in service._images:
                     body, mime = service._images[key]
                     return self.send_bytes(200, body, mime)
+            return self.send_json(404, {"error": "not found"})
+
+        def do_POST(self) -> None:
+            path = urlparse(self.path).path
+            if path in ("/cases", "/cases/tick"):
+                # Write endpoints are intentionally disabled until an owner-approved token is configured.
+                return self.send_json(403, {"error": "case write endpoints disabled; use cases_cli.py locally"})
             return self.send_json(404, {"error": "not found"})
 
     return Handler
