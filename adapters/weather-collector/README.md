@@ -66,6 +66,8 @@ documented as unverified until an authenticated capture confirms the shape.
 
 實測限制：`C-B0024-002` REST 回 404；下載到的 `S0001` 存檔只有 31 個有人站、約一年範圍，沒有 `C0C800` 等自動站。`O-A0001-001` 只回最新一筆，因此自動站觀測必須在目標夜間即時 capture；不能依賴事後補抓。REST records 若沒有明示 issue time，parser 會保留 `None`（fixture 可驗證）；這不影響以 station `obs_time` 去重。
 
+`evidence/stations.example.json` 來自 CWA `O-A0001-001` 公開觀測（擷取日期 2026-12-28），包含 C0C800、CAC040、C0UB60、C0UA10、C0UA30 及其權威 TownCode；它不是捏造測站。
+
 窗口結束後可用 `cases_cli.py compare CASE --observations evidence/prejudgment_observations_fixture.json` 執行離線比對，再用 `review` 產生固定九段 JSON/Markdown 檢討。若 forecast rows 帶有 WP-07 的 case/model/location/valid_time 欄位，compare 會保留 `run_backtest_report` 的嚴格配對報告；缺觀測或預報時回 `INCOMPLETE`，絕不以預報代替觀測。雲量沒有可配對的官方測站真值，評分一律 `N/A`，可另存使用者結果做事後補評。
 
 評分使用容忍範圍與加權規則；雲量方案 A 永遠標 `N/A`，不進官方評分分母，只有降雨、風速、溫度、濕度四變數正規化計分。不足 30 個獨立、準時、完整案例時聚合狀態固定為 `INSUFFICIENT_CASES`，不宣稱達標，亦不自動改權重。檢討報告固定九段並可輸出 JSON/Markdown。

@@ -1,3 +1,7 @@
 [
-  {"station_id":"S1","station_name":"fixture representative station","station_lat":24.684,"station_lon":121.395,"station_alt_m":1310,"data_status":"OBSERVED","variables":{"temperature_c":10,"relative_humidity_pct":70,"wind_speed_ms":2,"precipitation_mm":0}}
+  {"station_id":"C0C800","station_name":"四稜","station_lat":24.64733,"station_lon":121.4293,"station_alt_m":1167.0,"county":"桃園市","town":"復興區","township_geocode":"68000130","town_code":"68000130","data_status":"OBSERVED"},
+  {"station_id":"CAC040","station_name":"拉拉山","station_lat":24.699317,"station_lon":121.427133,"station_alt_m":1684.0,"county":"桃園市","town":"復興區","township_geocode":"68000130","town_code":"68000130","data_status":"OBSERVED"},
+  {"station_id":"C0UB60","station_name":"明池","station_lat":24.650688,"station_lon":121.475277,"station_alt_m":1163.0,"county":"宜蘭縣","town":"大同鄉","township_geocode":"10002110","town_code":"10002110","data_status":"OBSERVED"},
+  {"station_id":"C0UA10","station_name":"鴛鴦湖","station_lat":24.590269,"station_lon":121.412228,"station_alt_m":1711.0,"county":"宜蘭縣","town":"大同鄉","township_geocode":"10002110","town_code":"10002110","data_status":"OBSERVED"},
+  {"station_id":"C0UA30","station_name":"白嶺","station_lat":24.527819,"station_lon":121.519031,"station_alt_m":1397.0,"county":"宜蘭縣","town":"大同鄉","township_geocode":"10002110","town_code":"10002110","data_status":"OBSERVED"}
 ]

@@ -43,6 +43,8 @@ def create_case(place: str, target_date: str|datetime, *, gazetteer=None, online
             if not any((x.get("LocationName") or x.get("town")) == rp.town for x in cwa_locations):
                 raise ValueError(f"township not present in CWA dataset: {rp.town}")
     target=TargetLocation(cid,place,rp.county,rp.town,rp.latitude,rp.longitude,rp.elevation_m,"private_exact","geo")
+    # Library callers may intentionally construct an unresolved draft with no observations;
+    # the CLI supplies the authoritative offline station table and fails closed before writing.
     sel=select_representative_stations(target,station_observations or [])
     if station_observations is not None and not sel["selected_stations"]: raise ValueError("representative station selection returned no station")
     ws=dt.replace(hour=window_start_hour,minute=0,second=0,microsecond=0); we=(dt+timedelta(days=1)).replace(hour=window_end_hour,minute=0,second=0,microsecond=0)

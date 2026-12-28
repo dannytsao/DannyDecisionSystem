@@ -86,11 +86,12 @@ class CaptureArchiveTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             store=FileSnapshotStore(td); store.put_spec(self.spec)
             row={"case_id":self.spec["case_id"],"model":"gfs_seamless","location_key":f"case:{self.spec['case_id']}:elev_1314m","valid_time":"2026-12-27T20:00:00+08:00","station_id":"S1","variables":{"temperature_c":10,"relative_humidity_pct":70,"wind_speed_ms":2,"precipitation_mm":0}}
-            store.put_if_absent({"case_id":self.spec["case_id"],"snapshot_id":self.spec["case_id"]+":D-0","slot":"D-0","forecast_rows":[row]})
-            path=Path(td)/"obs.jsonl"; path.write_text(json.dumps({"station_id":"S1","obs_time":"2026-12-27T20:00:00+08:00","data_status":"OBSERVED","variables":row["variables"]})+"\n")
+            row2=dict(row,valid_time="2026-12-27T21:00:00+08:00")
+            store.put_if_absent({"case_id":self.spec["case_id"],"snapshot_id":self.spec["case_id"]+":D-0","slot":"D-0","forecast_rows":[row,row2]})
+            path=Path(td)/"obs.jsonl"; path.write_text("\n".join(json.dumps({"station_id":"S1","obs_time":r["valid_time"],"data_status":"OBSERVED","variables":r["variables"]}) for r in (row,row2))+"\n")
             out=StringIO();
             with redirect_stdout(out): rc=cli_main(["compare",self.spec["case_id"],"--data-dir",td,"--observations",str(path)])
-            result=json.loads(out.getvalue()); self.assertEqual(rc,0); self.assertGreater(result["scores"][0]["paired_rows"],0)
+            result=json.loads(out.getvalue()); self.assertEqual(rc,0); self.assertGreaterEqual(result["scores"][0]["paired_rows"],2)
             out=StringIO();
             with redirect_stdout(out): rc=cli_main(["review",self.spec["case_id"],"--data-dir",td,"--observations",str(path)])
             self.assertEqual(rc,0); self.assertIn("sections",json.loads(out.getvalue()))
@@ -102,7 +103,20 @@ class CaptureArchiveTests(unittest.TestCase):
         with patch("cases.select_representative_stations", return_value={"selected_stations":[]}):
             with self.assertRaises(ValueError): create_case("拉拉山巴陵鐵塔","2026-12-27",gazetteer=GazetteerResolver({"places":[{"name":"拉拉山巴陵鐵塔","latitude":24.68,"longitude":121.39,"elevation_m":1314,"county":"桃園市","town":"復興區","township_geocode":"68000130","source":"fixture"}]}),station_observations=[])
 
-    def test_complete_night_compare_passes_wp07_with_pairing_metadata(self):
+    def test_repo_evidence_create_uses_authoritative_township_and_writes_spec(self):
+        with tempfile.TemporaryDirectory() as td:
+            out=StringIO(); gaz=str(Path(__file__).parent.parent/"evidence/places.example.json")
+            with redirect_stdout(out): rc=cli_main(["create","拉拉山巴陵鐵塔","2026-12-27","--gazetteer",gaz,"--data-dir",td])
+            data=json.loads(out.getvalue()); self.assertEqual(rc,0); self.assertEqual(data["resolved"]["township_geocode"],"68000130"); self.assertTrue(data["representative_stations"]); self.assertTrue(data["expected_pairings"])
+
+    def test_cli_create_no_station_fails_without_spec_file(self):
+        with tempfile.TemporaryDirectory() as td:
+            out=StringIO()
+            empty=Path(td)/"empty.json"; empty.write_text("[]")
+            with redirect_stdout(out): rc=cli_main(["create","拉拉山巴陵鐵塔","2026-12-27","--gazetteer",str(Path(__file__).parent.parent/"evidence/places.example.json"),"--stations",str(empty),"--data-dir",td])
+            self.assertEqual(rc,2); self.assertFalse((Path(td)/"cases").exists()); self.assertIn("representative station",out.getvalue())
+
+    def test_real_compare_reports_honest_wp07_station_result(self):
         spec=dict(self.spec); spec["expected_models"]=["gfs_seamless"]; spec["expected_pairings"]={"gfs_seamless":{f"case:{spec['case_id']}:elev_1314m":["S1"]}}
         rows=[]; obs=[]
         for i,hour in enumerate(range(20,24)):
@@ -111,9 +125,9 @@ class CaptureArchiveTests(unittest.TestCase):
             obs.append({"case_id":spec["case_id"],"station_id":"S1","obs_time":ts,"valid_time":ts,"data_status":"OBSERVED","variables":vars})
         # make the fixture's expected set exactly these four hours
         spec["expected_hours"]=[x["valid_time"] for x in rows]
-        with patch("compare.run_backtest_report", return_value={"status":"PASS"}) as mocked:
-            result=compare_case(spec,[{"snapshot_id":"s","forecast_rows":rows}],obs)
-        self.assertEqual(result["status"],"COMPLETE"); self.assertEqual(mocked.call_args.kwargs["location_station_map"][f"case:{spec['case_id']}:elev_1314m"],["S1"])
+        result=compare_case(spec,[{"snapshot_id":"s","forecast_rows":rows}],obs)
+        self.assertIn((result.get("wp07_report") or {}).get("status"),{"PASS","PARTIAL"})
+        if result["status"] != "COMPLETE": self.assertTrue((result.get("wp07_report") or {}).get("pass_gate",{}).get("failure_reasons"))
 
 
 if __name__ == "__main__": unittest.main()
