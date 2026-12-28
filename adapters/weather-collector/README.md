@@ -27,6 +27,13 @@ Scope: `adapters/weather-collector/**` only. No modifications to DDS Runtime, LI
 - `GET /backtest` — reproducible backtest report for the configured case window
 - `GET /metrics/reliability` — Gate 2 numerator/denominator & observed span metrics
 
+Historical automatic archive endpoint note: authenticated requests use the CWA
+REST datastore route `https://opendata.cwa.gov.tw/api/v1/rest/datastore/C-B0024-002`;
+the public archive mirror is `https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Climate/C-B0024-002.json`.
+The exact CWA `fileapi` versus `datastore` publication shape for C-B0024-002 has
+not been live-verified offline; both supported parser envelopes are therefore
+documented as unverified until an authenticated capture confirms the shape.
+
 ## WP-07 Hybrid Forecast-to-Station Pairing Policy
 
 `backtest.py:run_backtest_report()` enforces fail-closed spatial/station pairing by `(case_id, valid_time, canonical_location_key, variable)`:
@@ -55,7 +62,7 @@ Scope: `adapters/weather-collector/**` only. No modifications to DDS Runtime, LI
 
 ### 預判驗證迴圈
 
-`cases_cli.py create "拉拉山巴陵鐵塔" 2026-12-27 --gazetteer evidence/places.example.json --stations stations.json --data-dir data` 會以自備地名表解析已由偉偉確認的公開座標（Wikipedia/OpenStreetMap，線上重查仍未驗證），並以注入的站點 fixture 選代表站；缺站點時不會偽造代表站。`tick` 可經 `DDS_CAPTURE_FIXTURE` 注入離線預報 client，快照包含五項變數與 WP-08 GO/HOLD/NO-GO 決策；D-7、D-3、D-0 分別為 -168、-72、-8 小時，錯過時點標記 `LATE_CATCHUP` 或 `MISSED`，補抓不列入準時聚合。
+`cases_cli.py create "拉拉山巴陵鐵塔" 2026-12-27 --gazetteer evidence/places.example.json --stations stations.json --data-dir data` 會以自備地名表解析已由偉偉確認的公開座標（Wikipedia/OpenStreetMap，線上重查仍未驗證），並以注入的站點 fixture 選代表站；缺站點時不會偽造代表站。需要以 CWA 自動站觀測（O-A0001-001）進行距離/高程近站選擇時，可改用 `--live-cwa`（需要 API key；離線預設不啟用）。`tick` 可經 `DDS_CAPTURE_FIXTURE` 注入離線預報 client，快照包含五項變數與 WP-08 GO/HOLD/NO-GO 決策；D-7、D-3、D-0 分別為 -168、-72、-8 小時，錯過時點標記 `LATE_CATCHUP` 或 `MISSED`，補抓不列入準時聚合。
 
 窗口結束後可用 `cases_cli.py compare CASE --observations evidence/prejudgment_observations_fixture.json` 執行離線比對，再用 `review` 產生固定九段 JSON/Markdown 檢討。若 forecast rows 帶有 WP-07 的 case/model/location/valid_time 欄位，compare 會保留 `run_backtest_report` 的嚴格配對報告；缺觀測或預報時回 `INCOMPLETE`，絕不以預報代替觀測。雲量沒有可配對的官方測站真值，評分一律 `N/A`，可另存使用者結果做事後補評。
 

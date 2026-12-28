@@ -22,7 +22,9 @@ def build_review(case, scores, *, outcomes=None, model_reports=None):
     errors.sort(key=lambda x:x["weighted_penalty"],reverse=True)
     decisions=[]
     for row in score_rows:
-        d=row.get("decision_class") or row.get("decision",{}).get("decision_class"); o=row.get("verified_outcome") or outcomes.get(row.get("snapshot_id")); decisions.append({"snapshot_id":row.get("snapshot_id"),"decision_class":d,"verified_outcome":o,"result":decision_outcome(d,o)})
+        d=row.get("decision_class") or row.get("decision",{}).get("decision_class"); o=row.get("verified_outcome") or outcomes.get(row.get("snapshot_id"));
+        if str(o).upper() not in {"FAVORABLE", "UNFAVORABLE"}: o = None
+        decisions.append({"snapshot_id":row.get("snapshot_id"),"decision_class":d,"verified_outcome":o,"result":decision_outcome(d,o),"unverified_reason":row.get("unverified_reason") if not o else None})
     calibration=CalibrationAdvisor().advise(score_rows)
     gaps=[r.get("status") for r in score_rows if r.get("status")!="COMPLETE"]
     suggestions=[]

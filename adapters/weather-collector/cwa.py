@@ -402,6 +402,9 @@ class CWAClient:
             raise RuntimeError(
                 "CWA credential required for station observations; set CWA_API_KEY or CWA_AUTHORIZATION"
             )
+        # A station archive is an authenticated evidence source.  Never downgrade
+        # an explicitly required request to the public mirror after REST rejects it.
+        allow_s3_fallback = bool(allow_s3_fallback and not require_api_key)
         rest_error: Optional[str] = None
         if self._api_key:
             rest_url = f"{CWA_REST_BASE}/{dataset_id}?" + urlencode({"Authorization": self._api_key})

@@ -38,6 +38,7 @@ def _aligned(forecast, observed):
 def score_pairs(forecast, observed, *, weights=None, tolerances=None, timeliness="ON_TIME", cloud_outcome=None, target_elevation_m=None, lapse_rate_c_per_km=6.5):
     weights, tolerances = dict(weights or WEIGHTS), dict(tolerances or TOLERANCES)
     pairs, by, un = _aligned(forecast, observed), {}, []
+    applied_rows = skipped_missing_station_alt = 0
     for var in SCORED_VARIABLES:
         vals = []
         for f, o in pairs:
@@ -48,6 +49,9 @@ def score_pairs(forecast, observed, *, weights=None, tolerances=None, timeliness
                 if station_alt is not None:
                     # ICAO standard atmosphere lapse rate: 6.5 C per km.
                     observed_value += lapse_rate_c_per_km * (station_alt - float(target_elevation_m)) / 1000.0
+                    applied_rows += 1
+                else:
+                    skipped_missing_station_alt += 1
             vals.append((forecast_value, observed_value))
         vals = [x for x in vals if x[0] is not None and x[1] is not None]
         if not vals: un.append(var); continue
@@ -55,7 +59,11 @@ def score_pairs(forecast, observed, *, weights=None, tolerances=None, timeliness
         by[var] = {"mae": mae, "bias": sum(errs) / len(errs), "score": variable_score(mae, tolerances[var]), "n_paired": len(vals)}
     coverage = sum(weights.get(v, 0) for v in by) / sum(weights.get(v, 0) for v in SCORED_VARIABLES) if weights else 0
     total = sum(weights.get(v, 0) * by[v]["score"] for v in by) / sum(weights.get(v, 0) for v in by) if by else None
-    return {"score": total, "variables": by, "unscored_variables": un + ["cloud_cover_pct"], "cloud_cover": {"status": "N/A", "source": None if cloud_outcome is None else "USER_OUTCOME", "value": cloud_outcome}, "weight_coverage": coverage, "status": "COMPLETE" if by and coverage >= .70 else "INCOMPLETE", "timeliness": timeliness, "paired_rows": len(pairs), "temperature_adjustment": {"target_elevation_m": target_elevation_m, "lapse_rate_c_per_km": lapse_rate_c_per_km} if target_elevation_m is not None else None}
+    adjustment = None
+    if target_elevation_m is not None:
+        adjustment = {"target_elevation_m": target_elevation_m, "lapse_rate_c_per_km": lapse_rate_c_per_km,
+                      "applied_rows": applied_rows, "skipped_missing_station_alt": skipped_missing_station_alt}
+    return {"score": total, "variables": by, "unscored_variables": un + ["cloud_cover_pct"], "cloud_cover": {"status": "N/A", "source": None if cloud_outcome is None else "USER_OUTCOME", "value": cloud_outcome}, "weight_coverage": coverage, "status": "COMPLETE" if by and coverage >= .70 else "INCOMPLETE", "timeliness": timeliness, "paired_rows": len(pairs), "temperature_adjustment": adjustment}
 
 def decision_outcome(decision_class, verified_outcome):
     if not verified_outcome: return "UNVERIFIED"
