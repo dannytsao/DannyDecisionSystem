@@ -129,7 +129,7 @@ def parse_cb0024_archive(
                 "town": None,
                 "station_lat": None,
                 "station_lon": None,
-                "station_alt_m": None,
+                "station_alt_m": normalize_cwa_numeric(st.get("StationAltitude") or st.get("Altitude")),
                 "obs_time": slot_tst,
                 "issue_time": issue_time,
                 "acquired_at": acquired_at,
@@ -168,7 +168,7 @@ def parse_cb0024_archive(
                         "town": None,
                         "station_lat": None,
                         "station_lon": None,
-                        "station_alt_m": None,
+                        "station_alt_m": normalize_cwa_numeric(st.get("StationAltitude") or st.get("Altitude")),
                         "obs_time": slot,
                         "issue_time": issue_time,
                         "acquired_at": acquired_at,
@@ -285,7 +285,9 @@ def run_backfill(
     Note: C-B0024-002.json (automatic stations) is ~104 MB; `include_auto_archive=True`
     downloads and parses it, whereas `False` checks its metadata via HEAD/skip unless requested.
     """
-    raw_manned, meta_manned = client.fetch_dataset_json("C-B0024-001", timeout=45, max_bytes=30_000_000)
+    raw_manned, meta_manned = client.fetch_dataset_json(
+        "C-B0024-001", timeout=45, max_bytes=30_000_000, require_api_key=True
+    )
     manned_res = parse_cb0024_archive(
         raw_manned,
         dataset_id="C-B0024-001",
@@ -300,7 +302,9 @@ def run_backfill(
 
     auto_res: Optional[Dict[str, Any]] = None
     if include_auto_archive and auto_station_ids:
-        raw_auto, meta_auto = client.fetch_dataset_json("C-B0024-002", timeout=90, max_bytes=160_000_000)
+        raw_auto, meta_auto = client.fetch_dataset_json(
+            "C-B0024-002", timeout=90, max_bytes=160_000_000, require_api_key=True
+        )
         auto_res = parse_cb0024_archive(
             raw_auto,
             dataset_id="C-B0024-002",

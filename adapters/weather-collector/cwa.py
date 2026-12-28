@@ -395,8 +395,13 @@ class CWAClient:
         allow_s3_fallback: bool = True,
         timeout: int = 30,
         max_bytes: int = 120_000_000,
+        require_api_key: bool = False,
     ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         """Fetch official CWA JSON via REST (if key set) or official CWA public S3 OpenData mirror."""
+        if require_api_key and not self._api_key:
+            raise RuntimeError(
+                "CWA credential required for station observations; set CWA_API_KEY or CWA_AUTHORIZATION"
+            )
         rest_error: Optional[str] = None
         if self._api_key:
             rest_url = f"{CWA_REST_BASE}/{dataset_id}?" + urlencode({"Authorization": self._api_key})
@@ -449,7 +454,7 @@ class CWAClient:
         max_age_seconds: int = 5400,
     ) -> Dict[str, Any]:
         """Fetch and normalize current CWA station observations with freshness metadata."""
-        raw_json, meta = self.fetch_dataset_json(dataset_id)
+        raw_json, meta = self.fetch_dataset_json(dataset_id, require_api_key=True)
         issue_time, records = parse_station_observations(
             raw_json,
             dataset_id=dataset_id,

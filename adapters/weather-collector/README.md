@@ -7,7 +7,7 @@ Scope: `adapters/weather-collector/**` only. No modifications to DDS Runtime, LI
 
 | WP | Module | Capability |
 | --- | --- | --- |
-| WP-01 | `cwa.py`, `config.py` | CWA API credential check (never exposes key values); `opendata.cwa.gov.tw` REST primary when `CWA_API_KEY`/`CWA_AUTHORIZATION` is set, automatic fallback to official CWA public S3 OpenData (`O-A0001-001`, `O-A0003-001`, `F-D0047-013`, `F-D0047-015`). |
+| WP-01 | `cwa.py`, `config.py` | CWA API credential check (never exposes key values); authenticated `opendata.cwa.gov.tw` REST for station observations, including recent automatic station `O-A0001-001` and rolling historical automatic archive `C-B0024-002` (about 31 days). Station observation/backfill calls fail closed when `CWA_API_KEY` or `CWA_AUTHORIZATION` is absent; public S3 remains available only for non-station forecast fixtures. |
 | WP-02 | `stations.py` | Target POI parameterization via private runtime config (`DDS_POI_CONFIG_PATH` or env vars; never commits private addresses); representative station ranking by Haversine distance, elevation delta, and sentinel-filtered variables. |
 | WP-03 | `backfill.py` | Official CWA 31-day rolling archive backfill (`C-B0024-001` manned, `C-B0024-002` automatic) + non-intrusive CODiS status probe; marks publication delays (`MISSING_PUBLICATION_DELAY`) and sensor gaps explicitly. Never substitutes forecasts for observations. |
 | WP-04 | `storage.py` | Append-only SQLite store (`WAL`, `synchronous=FULL`) with `BEFORE UPDATE`/`BEFORE DELETE` immutability triggers, content-hash deduplication, and full provenance (`issue_time`, `run_time`, `valid_time`, `acquired_at`, `payload_sha256`). |
@@ -49,6 +49,7 @@ Scope: `adapters/weather-collector/**` only. No modifications to DDS Runtime, LI
 | `DDS_PAIRING_MAX_ELEVATION_DIFF_M` | `300.0` | Max absolute elevation delta (m) from target POI for point-forecast proxy pairing (matches WP-02 `|delta_alt| <= 300m` criterion). |
 | `DDS_PAIRING_ALLOWED_ROLES` | `primary_elevation_match,nearest_geographic_station,flanking_reference` | Comma-separated WP-02 station roles allowed for point-forecast threshold pairing (`synoptic_archive_reference` 30–51 km distant stations are excluded by default). |
 | `DDS_PAIRING_LOCATION_STATION_MAP` | *(unset)* | Optional JSON object mapping exact `location_key` to an explicit list of allowed `station_id`s (takes precedence for mapped keys). |
+| `DDS_TEMPERATURE_LAPSE_RATE_C_PER_KM` | `6.5` | Temperature correction from station elevation to target elevation; 6.5°C/km follows the ICAO standard atmosphere and is configurable for validated alternatives. |
 
 ## Running Locally & Testing
 
@@ -75,5 +76,5 @@ python3 adapters/weather-collector/app.py
 
 ## Privacy & Deployment Notes
 
-- **Secrets & Private Data**: Configure `CWA_API_KEY` (optional, for `opendata.cwa.gov.tw` REST API) and `DDS_POI_CONFIG_PATH` (optional private local JSON) via environment variables. Never commit secrets, raw logs, or private POI/itinerary details.
+- **Secrets & Private Data**: Configure `CWA_API_KEY` (required for station observations and historical backfill; `CWA_AUTHORIZATION` is the supported alternate env name) and `DDS_POI_CONFIG_PATH` (optional private local JSON) via environment variables. Never commit secrets, raw logs, or private POI/itinerary details. Station observation uses recent `O-A0001-001`; historical automatic observations use `C-B0024-002`, whose official archive is a rolling approximately 31-day dataset. Missing credentials produce a non-zero error naming the missing env variables; there is no silent empty-data or alternate-source downgrade.
 - **Render Free-Tier Persistence Constraint**: Local/container process-restart persistence is verified via SQLite (`WAL` + `synchronous=FULL`). However, **Render's free web service filesystem is ephemeral across redeploys/sleep restarts**. Achieving production persistence across Render redeploys requires Product Owner approval of either (a) a zero-cost external persistent database/storage tier (e.g., Turso/Neon/Supabase/Cloudflare D1) or (b) a paid Render Persistent Disk. No paid resource has been provisioned.

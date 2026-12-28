@@ -2,8 +2,25 @@
 from __future__ import annotations
 from typing import Any, Iterable, Mapping
 from backtest import run_backtest_report
-from scoring import score_pairs
+from scoring import score_pairs, _station_id
 from backfill import run_backfill
+
+def _materialize_station_ids(rows, spec, observations):
+    pairings = spec.get("expected_pairings") or {}
+    observed_ids = {str(r.get("station_id") or r.get("source_station_id")) for r in observations
+                    if r.get("station_id") or r.get("source_station_id")}
+    out = []
+    for row in rows:
+        item = dict(row)
+        if not _station_id(item):
+            model_map = pairings.get(item.get("model"), {})
+            candidates = model_map.get(item.get("location_key"), ())
+            if not candidates and len(observed_ids) == 1:
+                candidates = tuple(observed_ids)
+            if len(candidates) == 1:
+                item["station_id"] = str(candidates[0])
+        out.append(item)
+    return out
 
 def compare_case(spec: Mapping[str, Any], snapshots: Iterable[Mapping[str, Any]], observations: list[dict[str, Any]] | None = None, *, forecast_rows: list[dict[str, Any]] | None = None, backfill_client=None, station_ids: list[str] | None = None, auto_station_ids: list[str] | None = None, include_auto_archive: bool = False) -> dict[str, Any]:
     snaps = list(snapshots); all_rows = list(forecast_rows or [])
@@ -25,10 +42,17 @@ def compare_case(spec: Mapping[str, Any], snapshots: Iterable[Mapping[str, Any]]
         return {"status": "INCOMPLETE", "reason": "MISSING_OBSERVATIONS_OR_FORECASTS", "scores": [], "backfill": backfill_result} if backfill_result else {"status": "INCOMPLETE", "reason": "MISSING_OBSERVATIONS_OR_FORECASTS", "scores": []}
     scores=[]
     for snap in snaps:
-        rows=snap.get("forecast_rows") or []
+        rows=_materialize_station_ids(snap.get("forecast_rows") or [], spec, observations)
         if not rows: continue
         # Fixture and adapter rows share the WP-07 variable shape; score only paired rows.
-        scores.append(dict(score_pairs(rows, observations, timeliness=snap.get("timeliness", "ON_TIME")), snapshot_id=snap.get("snapshot_id"), case_id=spec["case_id"]))
+        resolved = spec.get("resolved") or {}
+        scores.append(dict(score_pairs(
+            rows,
+            observations,
+            timeliness=snap.get("timeliness", "ON_TIME"),
+            target_elevation_m=resolved.get("elevation_m"),
+            lapse_rate_c_per_km=spec.get("temperature_lapse_rate_c_per_km", 6.5),
+        ), snapshot_id=snap.get("snapshot_id"), case_id=spec["case_id"]))
     report = None
     # When adapter rows carry WP-07 identities, preserve the authoritative pairing report.
     if spec.get("expected_hours") and all_rows and all(k in all_rows[0] for k in ("case_id", "model", "location_key", "valid_time")):
