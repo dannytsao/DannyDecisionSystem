@@ -14,6 +14,7 @@ from cases_cli import main as cli_main
 from geo import GazetteerResolver
 from snapshots import FileSnapshotStore
 from compare import compare_case
+from cwa import parse_station_observations
 
 
 class _Client:
@@ -115,18 +116,85 @@ class CaptureArchiveTests(unittest.TestCase):
             with redirect_stdout(out): rc=cli_main(["create","拉拉山巴陵鐵塔","2026-12-27","--gazetteer",str(Path(__file__).parent.parent/"evidence/places.example.json"),"--stations",str(empty),"--data-dir",td])
             self.assertEqual(rc,2); self.assertFalse((Path(td)/"cases").exists()); self.assertIn("representative station",out.getvalue())
 
-    def test_real_compare_reports_honest_wp07_station_result(self):
-        spec=dict(self.spec); spec["expected_models"]=["gfs_seamless"]; spec["expected_pairings"]={"gfs_seamless":{f"case:{spec['case_id']}:elev_1314m":["S1"]}}
-        rows=[]; obs=[]
-        for i,hour in enumerate(range(20,24)):
-            ts=f"2026-12-27T{hour:02d}:00:00+08:00"; vars={"temperature_c":10,"relative_humidity_pct":70,"wind_speed_ms":2,"precipitation_mm":0}
-            rows.append({"case_id":spec["case_id"],"model":"gfs_seamless","location_key":f"case:{spec['case_id']}:elev_1314m","valid_time":ts,"variables":vars})
-            obs.append({"case_id":spec["case_id"],"station_id":"S1","obs_time":ts,"valid_time":ts,"data_status":"OBSERVED","variables":vars})
-        # make the fixture's expected set exactly these four hours
-        spec["expected_hours"]=[x["valid_time"] for x in rows]
-        result=compare_case(spec,[{"snapshot_id":"s","forecast_rows":rows}],obs)
-        self.assertIn((result.get("wp07_report") or {}).get("status"),{"PASS","PARTIAL"})
-        if result["status"] != "COMPLETE": self.assertTrue((result.get("wp07_report") or {}).get("pass_gate",{}).get("failure_reasons"))
+    def test_end_to_end_repo_evidence_reaches_complete_pass_without_cross_township_pairs(self):
+        """No mocks of the code under test: create -> capture -> compare through the CLI.
 
+        Only the CWA network client (an input source) is replaced by a canned one that
+        returns O-A0001-001-shaped rows deliberately WITHOUT any geocode.
+        """
+        root = Path(__file__).parent.parent
+        gaz = str(root / "evidence/places.example.json")
+        stations = str(root / "evidence/stations.example.json")
+        with tempfile.TemporaryDirectory() as td:
+            out = StringIO()
+            with redirect_stdout(out):
+                rc = cli_main(["create", "拉拉山巴陵鐵塔", "2026-12-27", "--gazetteer", gaz, "--stations", stations, "--data-dir", td])
+            self.assertEqual(rc, 0)
+            spec = json.loads(out.getvalue()); cid = spec["case_id"]
+            self.assertEqual({s["station_id"] for s in spec["representative_stations"]}, {"C0C800", "CAC040", "C0UB60", "C0UA10"})
+            hours = spec["expected_hours"]; self.assertEqual(len(hours), 10)
+            point_key = f"case:{cid}:elev_1314m"; town_key = "township:68000130:復興區"
+            sids = ["C0C800", "CAC040", "C0UB60", "C0UA10"]
+            # Real O-A0001-001 rows carry county/town (GeoInfo.CountyName/TownName); only geocode is dropped here.
+            table = {s["station_id"]: s for s in json.loads(Path(stations).read_text(encoding="utf-8"))}
+
+            # Pre-event forecasts for all four models; issue_time and acquired_at precede valid_time.
+            issued = "2026-12-27T08:00:00+08:00"
+            rows = []
+            for model, loc in (("gfs_seamless", point_key), ("ecmwf_ifs025", point_key), ("cwa_F-D0047-005", town_key), ("cwa_F-D0047-007", town_key)):
+                for h in hours:
+                    rows.append({"case_id": cid, "model": model, "location_key": loc, "valid_time": h, "issue_time": issued, "acquired_at": issued,
+                                 "variables": {"temperature_c": 10.0, "relative_humidity_pct": 70.0, "wind_speed_ms": 2.0, "precipitation_mm": 0.0}})
+            store = FileSnapshotStore(td)
+            store.put_if_absent({"case_id": cid, "snapshot_id": cid + ":D-0", "slot": "D-0", "forecast_rows": rows})
+
+            class Source:
+                def __init__(self): self.hour = None
+                def fetch_station_observations(self, **kwargs):
+                    return {"issue_time": self.hour, "observations": [
+                        {"station_id": sid, "obs_time": self.hour, "data_status": "OBSERVED",
+                         "county": table.get(sid, {}).get("county"), "town": table.get(sid, {}).get("town"),
+                         "variables": {"temperature_c": 10.5, "relative_humidity_pct": 72.0, "wind_speed_ms": 2.0, "precipitation_mm": 0.0}}
+                        for sid in sids + ["NOT_REPRESENTATIVE"]]}
+            source = Source(); archive = Path(td) / "cases" / cid / "observations.jsonl"
+            for h in hours:
+                source.hour = h
+                result = capture_station_observations(spec, datetime.fromisoformat(h), source, archive)
+                self.assertEqual(result["captured"], 4)
+            captured = [json.loads(x) for x in archive.read_text().splitlines()]
+            self.assertEqual(len(captured), 40)
+            self.assertTrue(all("geocode" not in r for r in captured))
+
+            out = StringIO()
+            with redirect_stdout(out):
+                rc = cli_main(["compare", cid, "--data-dir", td, "--observations", str(archive)])
+            self.assertEqual(rc, 0)
+            result = json.loads(out.getvalue())
+            report = result["wp07_report"]
+            self.assertEqual(report["pass_gate"]["failure_reasons"], [])
+            self.assertEqual(result["status"], "COMPLETE")
+            self.assertEqual(report["status"], "PASS")
+            models = report["models"]
+            for model in ("cwa_F-D0047-005", "cwa_F-D0047-007"):
+                self.assertEqual(set(models[model]["by_station"]), {"C0C800", "CAC040"}, model)
+                self.assertEqual(set(spec["expected_pairings"][model][town_key]), {"C0C800", "CAC040"}, model)
+                self.assertFalse({"C0UB60", "C0UA10"} & set(spec["expected_pairings"][model][town_key]))
+
+
+    def test_cwa_parser_writes_towncode_to_geocode_from_real_shaped_rows(self):
+        # Station records copied in shape from the real O-A0001-001 payload (GeoInfo.TownCode).
+        def station(sid, name, lat, lon, alt, county, town, code):
+            return {"StationName": name, "StationId": sid, "ObsTime": {"DateTime": "2026-12-28T20:00:00+08:00"},
+                    "GeoInfo": {"Coordinates": [{"CoordinateName": "WGS84", "StationLatitude": str(lat), "StationLongitude": str(lon)}],
+                                "StationAltitude": str(alt), "CountyName": county, "TownName": town, "CountyCode": code[:5], "TownCode": code},
+                    "WeatherElement": {"Now": {"Precipitation": "0.0"}, "WindSpeed": "1.1", "AirTemperature": "8.6", "RelativeHumidity": "90", "AirPressure": "889.5"}}
+        raw = {"records": {"Station": [station("C0C800", "四稜", 24.64733, 121.4293, 1167.0, "桃園市", "復興區", "68000130"),
+                                       station("C0UB60", "明池", 24.650688, 121.475277, 1163.0, "宜蘭縣", "大同鄉", "10002110")]}}
+        _, rows = parse_station_observations(raw, dataset_id="O-A0001-001", acquired_at="2026-12-28T20:05:00+08:00", payload_sha256="x", source_meta={}, case_id="C")
+        self.assertEqual({r["station_id"]: r["geocode"] for r in rows}, {"C0C800": "68000130", "C0UB60": "10002110"})
+        from config import TargetLocation
+        from stations import select_representative_stations
+        sel = select_representative_stations(TargetLocation("C", "p", "桃園市", "復興區", 24.684583, 121.39525, 1314, "private_exact", "t"), rows)
+        self.assertEqual({s["station_id"]: s["geocode"] for s in sel["selected_stations"]}, {"C0C800": "68000130", "C0UB60": "10002110"})
 
 if __name__ == "__main__": unittest.main()
