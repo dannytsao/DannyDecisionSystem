@@ -93,6 +93,7 @@ def parse_station_observations(
         stations_raw = st if isinstance(st, list) else [st]
     elif "records" in raw_json:
         recs = raw_json["records"]
+        issue_time = recs.get("issue_time") or recs.get("issueTime") or recs.get("sent") or recs.get("Sent")
         st = recs.get("Station") or recs.get("location") or []
         stations_raw = st if isinstance(st, list) else [st]
 

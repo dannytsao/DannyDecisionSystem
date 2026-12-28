@@ -97,6 +97,10 @@ Codex、Claude Code、Kimi、Hermes 與其他 Agent 都可參加，但必須遵�
 
 執行順序以 `ROADMAP.md` 和 `docs/DDS-SPRINT-PLAN.md` 為準。
 
+## Weather collector 夜間觀測存檔
+
+CWA `C-B0024-002` REST 實測回 404；`S0001` 存檔只含 31 個有人站，且 `O-A0001-001` 只回最新一筆自動站觀測。因此自動站資料必須在目標夜間即時存檔，不能事後補抓。使用 `adapters/weather-collector/cases_cli.py capture CASE --data-dir data`（建議每小時由外部 launchd 觸發；本專案不代為安裝）會以 `CWA_API_KEY` 讀取 `O-A0001-001`，只保留案件代表站，並以站號與 `obs_time` 去重寫入案件的 `observations.jsonl`；缺金鑰 fail closed，時窗外 no-op。
+
 目前的 DDS Skills：
 
 - `skills/youtube-knowledge-extractor/`

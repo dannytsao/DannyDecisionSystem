@@ -7,7 +7,7 @@ from pathlib import Path
 from cases import create_case
 from snapshots import FileSnapshotStore
 from scheduler import tick as scheduler_tick
-from capture import capture_snapshot, FixtureCaptureClient
+from capture import capture_snapshot, FixtureCaptureClient, capture_station_observations
 from compare import compare_case
 from review import build_review
 def main(argv=None):
@@ -15,6 +15,7 @@ def main(argv=None):
     c=sub.add_parser("create"); c.add_argument("place"); c.add_argument("date"); c.add_argument("--gazetteer",required=True); c.add_argument("--cwa-locations",default="[]"); c.add_argument("--stations",default=None); c.add_argument("--live-cwa",action="store_true",help="fetch authenticated automatic stations for representative-station selection"); c.add_argument("--data-dir",default="data")
     s=sub.add_parser("show"); s.add_argument("case_id"); s.add_argument("--data-dir",default="data")
     t=sub.add_parser("tick"); t.add_argument("--data-dir",default="data"); t.add_argument("--now")
+    k=sub.add_parser("capture"); k.add_argument("case_id"); k.add_argument("--data-dir",default="data"); k.add_argument("--now")
     e=sub.add_parser("export"); e.add_argument("case_id"); e.add_argument("--data-dir",default="data")
     x=sub.add_parser("compare"); x.add_argument("case_id"); x.add_argument("--data-dir",default="data"); x.add_argument("--observations",required=True); x.add_argument("--outcomes")
     v=sub.add_parser("review"); v.add_argument("case_id"); v.add_argument("--data-dir",default="data"); v.add_argument("--observations",required=True); v.add_argument("--outcomes")
@@ -37,6 +38,15 @@ def main(argv=None):
         for case_dir in case_dirs:
             spec=store.get_spec(case_dir.name); out.extend(scheduler_tick(spec,store,now,lambda s,slot,at,timing:capture_snapshot(s,slot,at,client)))
         print(json.dumps(out,ensure_ascii=False,indent=2)); return 0
+    if a.cmd=="capture":
+        from config import get_cwa_api_key
+        key, env_name = get_cwa_api_key()
+        if not key:
+            print(json.dumps({"status":"ERROR","error":"missing CWA_API_KEY (or CWA_AUTHORIZATION)"},ensure_ascii=False)); return 2
+        spec=store.get_spec(a.case_id); now=datetime.fromisoformat(a.now) if a.now else datetime.now(timezone.utc)
+        client=__import__('cwa').CWAClient()
+        archive=store.root/"cases"/a.case_id/"observations.jsonl"
+        print(json.dumps(capture_station_observations(spec,now,client,archive),ensure_ascii=False,indent=2)); return 0
     if a.cmd in ("compare", "review"):
         spec=store.get_spec(a.case_id); snaps=[store.get(a.case_id+":"+x) for x in store.list(a.case_id)]
         outcomes=json.loads(Path(a.outcomes).read_text(encoding="utf-8")) if a.outcomes else None

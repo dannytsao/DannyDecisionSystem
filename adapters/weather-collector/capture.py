@@ -4,9 +4,12 @@ The client boundary deliberately contains no HTTP implementation: production ada
 wrap WeatherCollectorService, while tests use FixtureCaptureClient.
 """
 from __future__ import annotations
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
 from typing import Any, Mapping, Protocol
 from decision import guarded_decision
+from config import get_cwa_api_key
 
 REQUIRED_VARIABLES = ("cloud_cover_pct", "precipitation_mm", "wind_speed_ms", "temperature_c", "relative_humidity_pct")
 
@@ -16,6 +19,48 @@ class ForecastCaptureClient(Protocol):
 class FixtureCaptureClient:
     def __init__(self, payloads: Mapping[str, Mapping[str, Any]]): self.payloads = payloads
     def fetch(self, spec, slot, captured_at): return self.payloads.get(slot, {})
+
+
+def _parse_time(value: str, default_tz=timezone(timedelta(hours=8))) -> datetime:
+    parsed = datetime.fromisoformat(value)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=default_tz)
+
+
+def capture_station_observations(
+    spec: Mapping[str, Any], now: datetime, client: Any, archive_path: str | Path,
+) -> dict[str, Any]:
+    """Capture current automatic-station observations during the target window only.
+
+    The JSONL archive is append-only; station_id + obs_time is the stable de-duplication key.
+    ``client`` is injectable so all tests remain offline.  No post-window backfill is attempted.
+    """
+    current = now if now.tzinfo else now.replace(tzinfo=timezone(timedelta(hours=8)))
+    current = current.astimezone(timezone(timedelta(hours=8)))
+    start, end = _parse_time(spec["window_start"]), _parse_time(spec["window_end"])
+    if current < start or current > end:
+        return {"status": "NOOP_OUTSIDE_WINDOW", "reason": "target window is not active; no post-window backfill", "captured": 0}
+    station_ids = {str(x.get("station_id")) for x in (spec.get("representative_stations") or [])}
+    result = client.fetch_station_observations(dataset_id="O-A0001-001", case_id=spec["case_id"])
+    rows = [dict(x) for x in (result.get("observations") or []) if str(x.get("station_id")) in station_ids]
+    path = Path(archive_path); path.parent.mkdir(parents=True, exist_ok=True)
+    existing = set()
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                row = json.loads(line); existing.add((str(row.get("station_id")), str(row.get("obs_time"))))
+            except json.JSONDecodeError:
+                continue
+    added = []
+    with path.open("a", encoding="utf-8") as handle:
+        for row in rows:
+            key = (str(row.get("station_id")), str(row.get("obs_time")))
+            if not row.get("obs_time") or key in existing:
+                continue
+            row.setdefault("case_id", spec["case_id"])
+            row.setdefault("capture_dataset_id", "O-A0001-001")
+            handle.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
+            existing.add(key); added.append(row)
+    return {"status": "CAPTURED", "captured": len(added), "deduplicated": len(rows) - len(added), "archive": str(path), "issue_time": result.get("issue_time")}
 
 def _rows_from_payload(payload: Mapping[str, Any]):
     rows = list(payload.get("forecast_rows") or [])
