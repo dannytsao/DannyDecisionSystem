@@ -62,7 +62,11 @@ documented as unverified until an authenticated capture confirms the shape.
 
 ### 預判驗證迴圈
 
-`cases_cli.py create "拉拉山巴陵鐵塔" 2026-12-27 --gazetteer evidence/places.example.json --stations stations.json --data-dir data` 會以自備地名表解析已由偉偉確認的公開座標（Wikipedia/OpenStreetMap，線上重查仍未驗證），並以注入的站點 fixture 選代表站；缺站點時不會偽造代表站。需要以 CWA 自動站觀測（O-A0001-001）進行距離/高程近站選擇時，可改用 `--live-cwa`（需要 API key；離線預設不啟用）。`tick` 可經 `DDS_CAPTURE_FIXTURE` 注入離線預報 client，快照包含五項變數與 WP-08 GO/HOLD/NO-GO 決策；D-7、D-3、D-0 分別為 -168、-72、-8 小時，錯過時點標記 `LATE_CATCHUP` 或 `MISSED`，補抓不列入準時聚合。
+`cases_cli.py create "拉拉山巴陵鐵塔" 2026-12-27 --gazetteer evidence/places.example.json --stations stations.json --data-dir data` 會以離線地名表解析座標並填入代表站、`expected_pairings`、`expected_hours` 與一致的 township key；桃園案件使用 `F-D0047-007`（week）資料集。目標夜間請每小時執行 `cases_cli.py capture CASE --data-dir data`，它只抓 `O-A0001-001`、只存 spec 的代表站，並在 `cases/CASE/observations.jsonl` 以 `station_id + obs_time` 去重。需要 `CWA_API_KEY`（或相容的 `CWA_AUTHORIZATION`）；缺少金鑰會 fail closed。時窗外是 exit 0 no-op，時窗結束後不會事後補抓，缺口會保留在輸出中。可用 launchd 每小時觸發該命令（ProgramArguments 指向 `python3`、`cases_cli.py`、`capture`、`CASE`、`--data-dir`），只需安裝到排程器，不在此 repo 自動安裝。
+
+實測限制：`C-B0024-002` REST 回 404；下載到的 `S0001` 存檔只有 31 個有人站、約一年範圍，沒有 `C0C800` 等自動站。`O-A0001-001` 只回最新一筆，因此自動站觀測必須在目標夜間即時 capture；不能依賴事後補抓。REST records 若沒有明示 issue time，parser 會保留 `None`（fixture 可驗證）；這不影響以 station `obs_time` 去重。
+
+`evidence/stations.example.json` 來自 CWA `O-A0001-001` 公開觀測（擷取日期 2026-12-28），包含 C0C800、CAC040、C0UB60、C0UA10、C0UA30 及其權威 TownCode；它不是捏造測站。
 
 窗口結束後可用 `cases_cli.py compare CASE --observations evidence/prejudgment_observations_fixture.json` 執行離線比對，再用 `review` 產生固定九段 JSON/Markdown 檢討。若 forecast rows 帶有 WP-07 的 case/model/location/valid_time 欄位，compare 會保留 `run_backtest_report` 的嚴格配對報告；缺觀測或預報時回 `INCOMPLETE`，絕不以預報代替觀測。雲量沒有可配對的官方測站真值，評分一律 `N/A`，可另存使用者結果做事後補評。
 

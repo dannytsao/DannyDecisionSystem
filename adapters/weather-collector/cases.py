@@ -43,14 +43,21 @@ def create_case(place: str, target_date: str|datetime, *, gazetteer=None, online
             if not any((x.get("LocationName") or x.get("town")) == rp.town for x in cwa_locations):
                 raise ValueError(f"township not present in CWA dataset: {rp.town}")
     target=TargetLocation(cid,place,rp.county,rp.town,rp.latitude,rp.longitude,rp.elevation_m,"private_exact","geo")
+    # Library callers may intentionally construct an unresolved draft with no observations;
+    # the CLI supplies the authoritative offline station table and fails closed before writing.
     sel=select_representative_stations(target,station_observations or [])
     if station_observations is not None and not sel["selected_stations"]: raise ValueError("representative station selection returned no station")
     ws=dt.replace(hour=window_start_hour,minute=0,second=0,microsecond=0); we=(dt+timedelta(days=1)).replace(hour=window_end_hour,minute=0,second=0,microsecond=0)
-    stations=sel["selected_stations"]; models=tuple(expected_models or ("gfs_seamless","ecmwf_ifs025",f"cwa_{cwa_datasets['short']}")); point_key=f"case:{cid}:elev_{round(rp.elevation_m)}m"; location_keys=[point_key]
+    stations=sel["selected_stations"]; models=tuple(expected_models or ("gfs_seamless","ecmwf_ifs025",f"cwa_{cwa_datasets['short']}",f"cwa_{cwa_datasets['week']}")); point_key=f"case:{cid}:elev_{round(rp.elevation_m)}m"; location_keys=[point_key]
     township_key=f"township:{rp.township_geocode}:{rp.town}"
     if rp.township_geocode: location_keys.append(township_key)
-    pairings=expected_pairings or {m:{point_key:tuple(s["station_id"] for s in stations)} for m in models if not m.startswith("cwa_")}
+    pairings=expected_pairings or {m:{point_key:[s["station_id"] for s in stations]} for m in models if not m.startswith("cwa_")}
     if not expected_pairings:
-        pairings[f"cwa_{cwa_datasets['short']}"]={township_key:tuple(s["station_id"] for s in stations)}
-    spec={"case_id":cid,"place_query":place,"target_date":dt.date().isoformat(),"window_start":ws.isoformat(),"window_end":we.isoformat(),"resolved":asdict(rp),"representative_stations":stations,"cwa_datasets":cwa_datasets,"expected_models":list(models),"expected_location_keys":location_keys,"expected_pairings":pairings,"schedule":[{"slot":s,"lead_h":h,"nominal_due_at":(ws-timedelta(hours=h)).isoformat()} for s,h in LEADS.items()]}
+        township_stations=[s["station_id"] for s in stations if (s.get("town") == rp.town and str(s.get("geocode") or s.get("township_geocode") or s.get("town_code")) == str(rp.township_geocode))]
+        for dataset in (cwa_datasets["short"], cwa_datasets["week"]):
+            pairings[f"cwa_{dataset}"]={township_key:township_stations}
+    expected_hours=[]; cursor=ws
+    while cursor <= we:
+        expected_hours.append(cursor.isoformat()); cursor += timedelta(hours=1)
+    spec={"case_id":cid,"place_query":place,"target_date":dt.date().isoformat(),"window_start":ws.isoformat(),"window_end":we.isoformat(),"resolved":asdict(rp),"representative_stations":stations,"cwa_datasets":cwa_datasets,"expected_models":list(models),"expected_location_keys":location_keys,"expected_pairings":pairings,"expected_hours":expected_hours,"schedule":[{"slot":s,"lead_h":h,"nominal_due_at":(ws-timedelta(hours=h)).isoformat()} for s,h in LEADS.items()]}
     spec["spec_hash"]=compute_content_hash(spec); return spec
