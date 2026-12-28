@@ -45,6 +45,7 @@ DEFAULT_PAIRING_ALLOWED_ROLES: Tuple[str, ...] = (
     "nearest_geographic_station",
     "flanking_reference",
 )
+DEFAULT_TEMPERATURE_LAPSE_RATE_C_PER_KM = 6.5
 
 # Public-safe anonymized regional reference (Miaoli Dahu mid-elevation hillside; ~100m rounded).
 # Exact private POI coordinates/elevation may be supplied via DDS_POI_CONFIG_PATH or env vars.
@@ -101,6 +102,7 @@ class CollectorConfig:
     pairing_max_elevation_diff_m: float = DEFAULT_PAIRING_MAX_ELEVATION_DIFF_M
     pairing_allowed_station_roles: Tuple[str, ...] = DEFAULT_PAIRING_ALLOWED_ROLES
     pairing_location_station_map: Optional[Dict[str, Tuple[str, ...]]] = None
+    temperature_lapse_rate_c_per_km: float = DEFAULT_TEMPERATURE_LAPSE_RATE_C_PER_KM
 
     def public_summary(self) -> Dict[str, Any]:
         return {
@@ -121,6 +123,7 @@ class CollectorConfig:
                     k: list(v) for k, v in sorted((self.pairing_location_station_map or {}).items())
                 },
             },
+            "temperature_lapse_rate_c_per_km": self.temperature_lapse_rate_c_per_km,
         }
 
 
@@ -212,6 +215,12 @@ def load_config(
     pairing_max_elev = float(
         source.get("DDS_PAIRING_MAX_ELEVATION_DIFF_M", str(DEFAULT_PAIRING_MAX_ELEVATION_DIFF_M))
     )
+    lapse_rate = float(source.get(
+        "DDS_TEMPERATURE_LAPSE_RATE_C_PER_KM",
+        str(DEFAULT_TEMPERATURE_LAPSE_RATE_C_PER_KM),
+    ))
+    if lapse_rate <= 0:
+        raise ValueError("DDS_TEMPERATURE_LAPSE_RATE_C_PER_KM must be positive")
     roles_raw = (source.get("DDS_PAIRING_ALLOWED_ROLES") or "").strip()
     if roles_raw:
         pairing_roles = tuple(r.strip() for r in roles_raw.split(",") if r.strip())
@@ -247,4 +256,5 @@ def load_config(
         pairing_max_elevation_diff_m=pairing_max_elev,
         pairing_allowed_station_roles=pairing_roles,
         pairing_location_station_map=pairing_map,
+        temperature_lapse_rate_c_per_km=lapse_rate,
     )

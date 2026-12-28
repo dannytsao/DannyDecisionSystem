@@ -7,7 +7,7 @@ Scope: `adapters/weather-collector/**` only. No modifications to DDS Runtime, LI
 
 | WP | Module | Capability |
 | --- | --- | --- |
-| WP-01 | `cwa.py`, `config.py` | CWA API credential check (never exposes key values); `opendata.cwa.gov.tw` REST primary when `CWA_API_KEY`/`CWA_AUTHORIZATION` is set, automatic fallback to official CWA public S3 OpenData (`O-A0001-001`, `O-A0003-001`, `F-D0047-013`, `F-D0047-015`). |
+| WP-01 | `cwa.py`, `config.py` | CWA API credential check (never exposes key values); authenticated `opendata.cwa.gov.tw` REST for station observations, including recent automatic station `O-A0001-001` and rolling historical automatic archive `C-B0024-002` (about 31 days). Station observation/backfill calls fail closed when `CWA_API_KEY` or `CWA_AUTHORIZATION` is absent; public S3 remains available only for non-station forecast fixtures. |
 | WP-02 | `stations.py` | Target POI parameterization via private runtime config (`DDS_POI_CONFIG_PATH` or env vars; never commits private addresses); representative station ranking by Haversine distance, elevation delta, and sentinel-filtered variables. |
 | WP-03 | `backfill.py` | Official CWA 31-day rolling archive backfill (`C-B0024-001` manned, `C-B0024-002` automatic) + non-intrusive CODiS status probe; marks publication delays (`MISSING_PUBLICATION_DELAY`) and sensor gaps explicitly. Never substitutes forecasts for observations. |
 | WP-04 | `storage.py` | Append-only SQLite store (`WAL`, `synchronous=FULL`) with `BEFORE UPDATE`/`BEFORE DELETE` immutability triggers, content-hash deduplication, and full provenance (`issue_time`, `run_time`, `valid_time`, `acquired_at`, `payload_sha256`). |
@@ -26,6 +26,13 @@ Scope: `adapters/weather-collector/**` only. No modifications to DDS Runtime, LI
 - `GET /decision` — current WP-08 guarded decision (`GO` / `NO-GO` / `BORDERLINE` / `HOLD-DATA`)
 - `GET /backtest` — reproducible backtest report for the configured case window
 - `GET /metrics/reliability` — Gate 2 numerator/denominator & observed span metrics
+
+Historical automatic archive endpoint note: authenticated requests use the CWA
+REST datastore route `https://opendata.cwa.gov.tw/api/v1/rest/datastore/C-B0024-002`;
+the public archive mirror is `https://cwaopendata.s3.ap-northeast-1.amazonaws.com/Climate/C-B0024-002.json`.
+The exact CWA `fileapi` versus `datastore` publication shape for C-B0024-002 has
+not been live-verified offline; both supported parser envelopes are therefore
+documented as unverified until an authenticated capture confirms the shape.
 
 ## WP-07 Hybrid Forecast-to-Station Pairing Policy
 
@@ -49,12 +56,13 @@ Scope: `adapters/weather-collector/**` only. No modifications to DDS Runtime, LI
 | `DDS_PAIRING_MAX_ELEVATION_DIFF_M` | `300.0` | Max absolute elevation delta (m) from target POI for point-forecast proxy pairing (matches WP-02 `|delta_alt| <= 300m` criterion). |
 | `DDS_PAIRING_ALLOWED_ROLES` | `primary_elevation_match,nearest_geographic_station,flanking_reference` | Comma-separated WP-02 station roles allowed for point-forecast threshold pairing (`synoptic_archive_reference` 30–51 km distant stations are excluded by default). |
 | `DDS_PAIRING_LOCATION_STATION_MAP` | *(unset)* | Optional JSON object mapping exact `location_key` to an explicit list of allowed `station_id`s (takes precedence for mapped keys). |
+| `DDS_TEMPERATURE_LAPSE_RATE_C_PER_KM` | `6.5` | Temperature correction from station elevation to target elevation; 6.5°C/km follows the ICAO standard atmosphere and is configurable for validated alternatives. |
 
 ## Running Locally & Testing
 
 ### 預判驗證迴圈
 
-`cases_cli.py create "拉拉山巴陵鐵塔" 2026-12-27 --gazetteer evidence/places.example.json --stations stations.json --data-dir data` 會以自備地名表解析已由偉偉確認的公開座標（Wikipedia/OpenStreetMap，線上重查仍未驗證），並以注入的站點 fixture 選代表站；缺站點時不會偽造代表站。`tick` 可經 `DDS_CAPTURE_FIXTURE` 注入離線預報 client，快照包含五項變數與 WP-08 GO/HOLD/NO-GO 決策；D-7、D-3、D-0 分別為 -168、-72、-8 小時，錯過時點標記 `LATE_CATCHUP` 或 `MISSED`，補抓不列入準時聚合。
+`cases_cli.py create "拉拉山巴陵鐵塔" 2026-12-27 --gazetteer evidence/places.example.json --stations stations.json --data-dir data` 會以自備地名表解析已由偉偉確認的公開座標（Wikipedia/OpenStreetMap，線上重查仍未驗證），並以注入的站點 fixture 選代表站；缺站點時不會偽造代表站。需要以 CWA 自動站觀測（O-A0001-001）進行距離/高程近站選擇時，可改用 `--live-cwa`（需要 API key；離線預設不啟用）。`tick` 可經 `DDS_CAPTURE_FIXTURE` 注入離線預報 client，快照包含五項變數與 WP-08 GO/HOLD/NO-GO 決策；D-7、D-3、D-0 分別為 -168、-72、-8 小時，錯過時點標記 `LATE_CATCHUP` 或 `MISSED`，補抓不列入準時聚合。
 
 窗口結束後可用 `cases_cli.py compare CASE --observations evidence/prejudgment_observations_fixture.json` 執行離線比對，再用 `review` 產生固定九段 JSON/Markdown 檢討。若 forecast rows 帶有 WP-07 的 case/model/location/valid_time 欄位，compare 會保留 `run_backtest_report` 的嚴格配對報告；缺觀測或預報時回 `INCOMPLETE`，絕不以預報代替觀測。雲量沒有可配對的官方測站真值，評分一律 `N/A`，可另存使用者結果做事後補評。
 
@@ -75,5 +83,5 @@ python3 adapters/weather-collector/app.py
 
 ## Privacy & Deployment Notes
 
-- **Secrets & Private Data**: Configure `CWA_API_KEY` (optional, for `opendata.cwa.gov.tw` REST API) and `DDS_POI_CONFIG_PATH` (optional private local JSON) via environment variables. Never commit secrets, raw logs, or private POI/itinerary details.
+- **Secrets & Private Data**: Configure `CWA_API_KEY` (required for station observations and historical backfill; `CWA_AUTHORIZATION` is the supported alternate env name) and `DDS_POI_CONFIG_PATH` (optional private local JSON) via environment variables. Never commit secrets, raw logs, or private POI/itinerary details. Station observation uses recent `O-A0001-001`; historical automatic observations use `C-B0024-002`, whose official archive is a rolling approximately 31-day dataset. Missing credentials produce a non-zero error naming the missing env variables; there is no silent empty-data or alternate-source downgrade.
 - **Render Free-Tier Persistence Constraint**: Local/container process-restart persistence is verified via SQLite (`WAL` + `synchronous=FULL`). However, **Render's free web service filesystem is ephemeral across redeploys/sleep restarts**. Achieving production persistence across Render redeploys requires Product Owner approval of either (a) a zero-cost external persistent database/storage tier (e.g., Turso/Neon/Supabase/Cloudflare D1) or (b) a paid Render Persistent Disk. No paid resource has been provisioned.

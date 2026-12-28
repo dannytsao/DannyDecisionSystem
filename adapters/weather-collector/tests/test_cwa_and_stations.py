@@ -122,11 +122,27 @@ class CWAAndStationTests(unittest.TestCase):
         self.assertEqual(probe["rest_status"], "MISSING_CREDENTIAL")
         self.assertFalse(probe["cwa_api_key_present"])
 
+        with self.assertRaisesRegex(RuntimeError, "CWA_API_KEY or CWA_AUTHORIZATION"):
+            client.fetch_station_observations(dataset_id="O-A0001-001")
+        self.assertEqual(calls, [])
+
+    def test_station_observations_with_fixture_key_use_authenticated_dataset(self) -> None:
+        calls = []
+        class FakeResp:
+            status = 200
+            headers = {"Content-Type": "application/json"}
+            def read(self, _n: int = -1) -> bytes:
+                return json.dumps(SAMPLE_O_A0001).encode("utf-8")
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+        def fake_open(req, timeout=20):
+            calls.append(req.full_url)
+            return FakeResp()
+        client = CWAClient(env={"CWA_API_KEY": "fixture-key-123456"}, urlopen_fn=fake_open)
         obs = client.fetch_station_observations(dataset_id="O-A0001-001")
         self.assertEqual(obs["station_count"], 3)
-        self.assertTrue(obs["meta"]["fallback_used"])
-        self.assertEqual(obs["meta"]["auth_mode"], "cwa_official_s3_public_opendata")
-        self.assertTrue(calls[0].startswith("https://cwaopendata.s3.ap-northeast-1.amazonaws.com/"))
+        self.assertFalse(obs["meta"]["fallback_used"])
+        self.assertTrue(calls[0].startswith("https://opendata.cwa.gov.tw/api/v1/rest/datastore/O-A0001-001"))
 
     def test_rest_401_redacts_key_and_falls_back_to_s3(self) -> None:
         secret = "CWA-FAKE-TEST-SECRET-999999"

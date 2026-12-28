@@ -60,8 +60,31 @@ def parse_cb0024_archive(
         .get("surfaceObs", {})
         .get("location", [])
     )
+    # Authenticated datastore responses use records/data rather than the S3
+    # cwaopendata envelope.  Accept both shapes without relaxing station IDs.
+    if not locations:
+        records = raw_json.get("records") or (raw_json.get("data") or {}).get("records")
+        if isinstance(records, dict):
+            records = records.get("location") or records.get("locations") or records.get("records")
+        if isinstance(records, list):
+            locations = records
+    if not locations:
+        data = raw_json.get("data") or {}
+        locations = data.get("surfaceObs", {}).get("location", []) if isinstance(data, dict) else []
     if isinstance(locations, dict):
         locations = [locations]
+    # Some REST/datastore captures flatten one station observation per record.
+    # Normalize those records into the archive location/time shape below.
+    if locations and all(isinstance(x, dict) and (x.get("StationID") or x.get("StationId")) for x in locations):
+        grouped: Dict[str, Dict[str, Any]] = {}
+        for record in locations:
+            sid = str(record.get("StationID") or record.get("StationId"))
+            loc = grouped.setdefault(sid, {"station": {"StationID": sid, "StationName": record.get("StationName", ""), "StationAltitude": record.get("StationAltitude") or record.get("Altitude")}, "stationObsTimes": {"stationObsTime": []}})
+            elements = record.get("weatherElements") or record.get("WeatherElement") or record.get("weatherElement") or {}
+            if isinstance(elements, list):
+                elements = {str(e.get("ElementName") or e.get("elementName")): e.get("ElementValue") or e.get("value") for e in elements if isinstance(e, dict)}
+            loc["stationObsTimes"]["stationObsTime"].append({"DateTime": record.get("DateTime") or record.get("ObsTime") or record.get("obsTime"), "weatherElements": elements})
+        locations = list(grouped.values())
 
     wanted = set(station_ids)
     expected_slots = generate_expected_hourly_slots(window_start_iso, window_end_iso)
@@ -129,7 +152,7 @@ def parse_cb0024_archive(
                 "town": None,
                 "station_lat": None,
                 "station_lon": None,
-                "station_alt_m": None,
+                "station_alt_m": normalize_cwa_numeric(st.get("StationAltitude") or st.get("Altitude")),
                 "obs_time": slot_tst,
                 "issue_time": issue_time,
                 "acquired_at": acquired_at,
@@ -168,7 +191,7 @@ def parse_cb0024_archive(
                         "town": None,
                         "station_lat": None,
                         "station_lon": None,
-                        "station_alt_m": None,
+                        "station_alt_m": normalize_cwa_numeric(st.get("StationAltitude") or st.get("Altitude")),
                         "obs_time": slot,
                         "issue_time": issue_time,
                         "acquired_at": acquired_at,
@@ -285,22 +308,28 @@ def run_backfill(
     Note: C-B0024-002.json (automatic stations) is ~104 MB; `include_auto_archive=True`
     downloads and parses it, whereas `False` checks its metadata via HEAD/skip unless requested.
     """
-    raw_manned, meta_manned = client.fetch_dataset_json("C-B0024-001", timeout=45, max_bytes=30_000_000)
-    manned_res = parse_cb0024_archive(
-        raw_manned,
-        dataset_id="C-B0024-001",
-        station_ids=manned_station_ids,
-        window_start_iso=window_start_iso,
-        window_end_iso=window_end_iso,
-        acquired_at=meta_manned["acquired_at"],
-        payload_sha256=meta_manned["sha256"],
-        source_meta=meta_manned,
-        case_id=case_id,
-    )
+    manned_res: Optional[Dict[str, Any]] = None
+    if manned_station_ids:
+        raw_manned, meta_manned = client.fetch_dataset_json(
+            "C-B0024-001", timeout=45, max_bytes=30_000_000, require_api_key=True
+        )
+        manned_res = parse_cb0024_archive(
+            raw_manned,
+            dataset_id="C-B0024-001",
+            station_ids=manned_station_ids,
+            window_start_iso=window_start_iso,
+            window_end_iso=window_end_iso,
+            acquired_at=meta_manned["acquired_at"],
+            payload_sha256=meta_manned["sha256"],
+            source_meta=meta_manned,
+            case_id=case_id,
+        )
 
     auto_res: Optional[Dict[str, Any]] = None
     if include_auto_archive and auto_station_ids:
-        raw_auto, meta_auto = client.fetch_dataset_json("C-B0024-002", timeout=90, max_bytes=160_000_000)
+        raw_auto, meta_auto = client.fetch_dataset_json(
+            "C-B0024-002", timeout=90, max_bytes=160_000_000, require_api_key=True
+        )
         auto_res = parse_cb0024_archive(
             raw_auto,
             dataset_id="C-B0024-002",

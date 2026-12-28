@@ -10,7 +10,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from backfill import parse_cb0024_archive, probe_codis_availability
+from backfill import parse_cb0024_archive, probe_codis_availability, run_backfill
+from cwa import CWAClient
 from storage import AppendOnlyStore
 
 
@@ -23,7 +24,7 @@ SAMPLE_CB0024 = {
                     "surfaceObs": {
                         "location": [
                             {
-                                "station": {"StationID": "467280", "StationName": "後龍"},
+                                "station": {"StationID": "467280", "StationName": "後龍", "StationAltitude": "24"},
                                 "stationObsTimes": {
                                     "stationObsTime": [
                                         {
@@ -59,6 +60,14 @@ SAMPLE_CB0024 = {
 
 
 class BackfillAndStorageTests(unittest.TestCase):
+    def test_backfill_without_credential_fails_closed(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "CWA_API_KEY or CWA_AUTHORIZATION"):
+            run_backfill(
+                CWAClient(env={}, urlopen_fn=lambda *_args, **_kwargs: self.fail("network called")),
+                case_id="CASE", window_start_iso="2026-12-14T20:00:00+08:00",
+                window_end_iso="2026-12-14T21:00:00+08:00", manned_station_ids=["467280"],
+            )
+
     def test_backfill_marks_publication_delay_and_never_substitutes_forecasts(self) -> None:
         res = parse_cb0024_archive(
             SAMPLE_CB0024,
@@ -91,6 +100,7 @@ class BackfillAndStorageTests(unittest.TestCase):
         )
         self.assertEqual(res_ok["status"], "PASS")
         self.assertEqual(res_ok["observed_records"], 2)
+        self.assertEqual(res_ok["records"][0]["station_alt_m"], 24.0)
 
     def test_codis_waf_detection(self) -> None:
         class FakeWafResp:

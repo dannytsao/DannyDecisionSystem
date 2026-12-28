@@ -118,7 +118,7 @@ def _make_fake_upstream():
         u = req.full_url
         if "api.open-meteo.com" in u:
             return FakeResp(u, json.dumps(om_payload).encode("utf-8"))
-        if "O-A0001-001.json" in u:
+        if "O-A0001-001" in u:
             return FakeResp(u, json.dumps(obs_payload).encode("utf-8"))
         if "F-D0047-013.json" in u:
             return FakeResp(u, json.dumps(town_fcst).encode("utf-8"))
@@ -137,6 +137,7 @@ class HttpAndRestartPersistenceTests(unittest.TestCase):
                 "DDS_DATA_DIR": td,
                 "DDS_DB_PATH": str(Path(td) / "collector.sqlite3"),
                 "DDS_SATELLITE_DIR": str(Path(td) / "sat"),
+                "CWA_API_KEY": "fixture-key-123456",
             }
 
             # --- Instance 1: Start, collect via HTTP, verify endpoints, then shut down ---

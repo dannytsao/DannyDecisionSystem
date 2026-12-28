@@ -62,6 +62,22 @@ class PrejudgmentLoopTests(unittest.TestCase):
         r=score_pairs([f],[o]); self.assertEqual(r["cloud_cover"]["status"],"N/A"); self.assertEqual(r["variables"]["precipitation_mm"]["score"],100.0); self.assertAlmostEqual(r["weight_coverage"],1.0)
         r2=score_pairs([{"variables":{k:v for k,v in f["variables"].items() if k not in ("cloud_cover_pct","precipitation_mm")}}],[o]); self.assertIn("cloud_cover_pct",r2["unscored_variables"]); self.assertLess(r2["weight_coverage"],1.0)
 
+    def test_station_id_observations_pair_and_elevation_correct_temperature(self):
+        snap=[{"snapshot_id":"x","timeliness":"ON_TIME","forecast_rows":[{
+            "model":"ecmwf_ifs025","location_key":f"case:{self.spec['case_id']}:elev_1314m",
+            "valid_time":"2026-12-27T20:00:00+08:00",
+            "variables":{"temperature_c":10.0,"relative_humidity_pct":50.0,"wind_speed_ms":2.0,"precipitation_mm":0.1},
+        }]}]
+        spec=dict(self.spec); spec["resolved"]=dict(spec["resolved"], elevation_m=1314.0)
+        spec["expected_pairings"]={"ecmwf_ifs025":{f"case:{spec['case_id']}:elev_1314m":["S1"]}}
+        obs=[{"case_id":spec["case_id"],"station_id":"S1","obs_time":"2026-12-27T20:00:00+08:00",
+              "station_alt_m":24.0,"data_status":"OBSERVED",
+              "variables":{"temperature_c":18.4,"relative_humidity_pct":50.0,"wind_speed_ms":2.0,"precipitation_mm":0.1}}]
+        result=compare_case(spec,snap,obs); score=result["scores"][0]
+        self.assertEqual(score["paired_rows"],1)
+        self.assertGreater(score["variables"]["temperature_c"]["score"],0.0)
+        self.assertAlmostEqual(score["temperature_adjustment"]["lapse_rate_c_per_km"],6.5)
+
     def test_integrity_reverse_probe_and_fixed_review_sections(self):
         with tempfile.TemporaryDirectory() as d:
             st=FileSnapshotStore(d); st.put_spec(self.spec); st.put_if_absent({"case_id":self.spec["case_id"],"snapshot_id":self.spec["case_id"]+":D-7","slot":"D-7","variables":{}})
