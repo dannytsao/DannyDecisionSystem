@@ -33,6 +33,33 @@ class PR18ReviewFixTests(unittest.TestCase):
         explicit = compare_case(spec, [{"snapshot_id": "s", "forecast_rows": [row]}], [missing], outcomes={"s": "not-a-verdict"})["scores"][0]
         self.assertEqual(explicit["unverified_reason"], "explicit_outcome_unrecognized")
 
+    def test_cloud_present_but_wind_and_precipitation_missing_stays_unverified(self):
+        spec = {"case_id": "CASE", "window_start": "2026-12-27T20:00:00+08:00", "window_end": "2026-12-28T05:00:00+08:00", "resolved": {}, "expected_pairings": {}}
+        row = {"valid_time": "2026-12-27T20:00:00+08:00", "station_id": "S1", "variables": {"temperature_c": 10}}
+        obs = {"valid_time": row["valid_time"], "station_id": "S1", "variables": {"temperature_c": 10, "cloud_cover_pct": 10, "wind_speed_ms": -99, "precipitation_mm": -99}}
+        score = compare_case(spec, [{"snapshot_id": "s", "forecast_rows": [row]}], [obs])["scores"][0]
+        self.assertIsNone(score["verified_outcome"])
+
+    def test_cloud_missing_code_stays_unverified_with_cloud_reason(self):
+        spec = {"case_id": "CASE", "window_start": "2026-12-27T20:00:00+08:00", "window_end": "2026-12-28T05:00:00+08:00", "resolved": {}, "expected_pairings": {}}
+        row = {"valid_time": "2026-12-27T20:00:00+08:00", "station_id": "S1", "variables": {"temperature_c": 10}}
+        obs = {"valid_time": row["valid_time"], "station_id": "S1", "variables": {"temperature_c": 10, "cloud_cover_pct": -99, "wind_speed_ms": 2, "precipitation_mm": 0}}
+        score = compare_case(spec, [{"snapshot_id": "s", "forecast_rows": [row]}], [obs])["scores"][0]
+        self.assertIsNone(score["verified_outcome"])
+        self.assertEqual(score["unverified_reason"], "cloud_cover_not_observed")
+
+    def test_outcome_ignores_unpaired_extreme_observation(self):
+        spec = {"case_id": "CASE", "window_start": "2026-12-27T20:00:00+08:00", "window_end": "2026-12-28T05:00:00+08:00", "resolved": {}, "expected_pairings": {"m": {"case:CASE:elev_100m": ["S1"]}}}
+        row = {"valid_time": "2026-12-27T20:00:00+08:00", "model": "m", "location_key": "case:CASE:elev_100m", "variables": {"temperature_c": 10}}
+        obs = [
+            {"valid_time": row["valid_time"], "station_id": "S1", "variables": {"temperature_c": 10, "precipitation_mm": 0, "wind_speed_ms": 2}},
+            {"valid_time": row["valid_time"], "station_id": "FAR", "variables": {"temperature_c": 10, "precipitation_mm": 50, "wind_speed_ms": 15}},
+        ]
+        score = compare_case(spec, [{"snapshot_id": "s", "forecast_rows": [row]}], obs)["scores"][0]
+        self.assertEqual(score["paired_rows"], 1)
+        self.assertIsNone(score["verified_outcome"])
+        self.assertEqual(score["unverified_reason"], "cloud_cover_not_observed")
+
     def test_unmapped_single_station_fails_closed_for_nonempty_and_empty_pairings(self):
         row = {"valid_time": "2026-12-27T20:00:00+08:00", "model": "m", "location_key": "case:CASE:elev_100m", "variables": {"temperature_c": 10}}
         obs = [{"valid_time": row["valid_time"], "station_id": "S1", "variables": {"temperature_c": 11}}]
