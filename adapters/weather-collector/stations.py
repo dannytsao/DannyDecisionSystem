@@ -67,6 +67,7 @@ def select_representative_stations(
                 "dataset_id": obs.get("dataset_id"),
                 "county": obs.get("county"),
                 "town": obs.get("town"),
+                "geocode": obs.get("geocode") or obs.get("township_geocode") or obs.get("town_code"),
                 "station_lat": round(float(lat), 5),
                 "station_lon": round(float(lon), 5),
                 "station_alt_m": alt_m,

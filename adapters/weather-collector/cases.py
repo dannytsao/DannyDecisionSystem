@@ -53,8 +53,9 @@ def create_case(place: str, target_date: str|datetime, *, gazetteer=None, online
     if rp.township_geocode: location_keys.append(township_key)
     pairings=expected_pairings or {m:{point_key:[s["station_id"] for s in stations]} for m in models if not m.startswith("cwa_")}
     if not expected_pairings:
+        township_stations=[s["station_id"] for s in stations if (s.get("town") == rp.town and str(s.get("geocode") or s.get("township_geocode") or s.get("town_code")) == str(rp.township_geocode))]
         for dataset in (cwa_datasets["short"], cwa_datasets["week"]):
-            pairings[f"cwa_{dataset}"]={township_key:[s["station_id"] for s in stations]}
+            pairings[f"cwa_{dataset}"]={township_key:township_stations}
     expected_hours=[]; cursor=ws
     while cursor <= we:
         expected_hours.append(cursor.isoformat()); cursor += timedelta(hours=1)

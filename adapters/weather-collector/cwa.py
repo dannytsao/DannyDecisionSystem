@@ -155,6 +155,7 @@ def parse_station_observations(
                 "station_name": station_name,
                 "county": geo.get("CountyName"),
                 "town": geo.get("TownName"),
+                "geocode": geo.get("TownCode") or geo.get("towncode"),
                 "station_lat": lat,
                 "station_lon": lon,
                 "station_alt_m": alt_m,

@@ -30,7 +30,7 @@ class _Client:
 class CaptureArchiveTests(unittest.TestCase):
     def setUp(self):
         place = {"places": [{"name": "拉拉山巴陵鐵塔", "latitude": 24.684583, "longitude": 121.395250, "elevation_m": 1314, "county": "桃園市", "town": "復興區", "township_geocode": "68000130", "source": "fixture"}]}
-        self.spec = create_case("拉拉山巴陵鐵塔", "2026-12-27", gazetteer=GazetteerResolver(place), cwa_locations=[{"LocationName": "復興區", "Geocode": "68000130"}], station_observations=[{"station_id": "S1", "station_lat": 24.684, "station_lon": 121.395, "station_alt_m": 1310, "data_status": "OBSERVED", "variables": {"temperature_c": 10}}])
+        self.spec = create_case("拉拉山巴陵鐵塔", "2026-12-27", gazetteer=GazetteerResolver(place), cwa_locations=[{"LocationName": "復興區", "Geocode": "68000130"}], station_observations=[{"station_id": "S1", "station_lat": 24.684, "station_lon": 121.395, "station_alt_m": 1310, "town":"復興區", "geocode":"68000130", "data_status": "OBSERVED", "variables": {"temperature_c": 10}}])
 
     def test_in_window_append_and_station_time_dedup(self):
         with tempfile.TemporaryDirectory() as td:
@@ -100,8 +100,7 @@ class CaptureArchiveTests(unittest.TestCase):
 
     def test_create_without_stations_has_pairings_and_empty_selection_fails(self):
         self.assertTrue(self.spec["representative_stations"]); self.assertTrue(self.spec["expected_pairings"])
-        with patch("cases.select_representative_stations", return_value={"selected_stations":[]}):
-            with self.assertRaises(ValueError): create_case("拉拉山巴陵鐵塔","2026-12-27",gazetteer=GazetteerResolver({"places":[{"name":"拉拉山巴陵鐵塔","latitude":24.68,"longitude":121.39,"elevation_m":1314,"county":"桃園市","town":"復興區","township_geocode":"68000130","source":"fixture"}]}),station_observations=[])
+        with self.assertRaises(ValueError): create_case("拉拉山巴陵鐵塔","2026-12-27",gazetteer=GazetteerResolver({"places":[{"name":"拉拉山巴陵鐵塔","latitude":24.68,"longitude":121.39,"elevation_m":1314,"county":"桃園市","town":"復興區","township_geocode":"68000130","source":"fixture"}]}),station_observations=[])
 
     def test_repo_evidence_create_uses_authoritative_township_and_writes_spec(self):
         with tempfile.TemporaryDirectory() as td:

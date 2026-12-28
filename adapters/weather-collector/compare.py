@@ -119,7 +119,13 @@ def compare_case(spec: Mapping[str, Any], snapshots: Iterable[Mapping[str, Any]]
         resolved = spec.get("resolved") or {}
         from config import TargetLocation
         target = TargetLocation(spec["case_id"], spec.get("place_query", "case"), resolved.get("county", ""), resolved.get("town", ""), float(resolved.get("latitude", 0)), float(resolved.get("longitude", 0)), float(resolved.get("elevation_m", 0)), "private_exact", "case_spec")
-        station_metadata = {str(s["station_id"]): s for s in (spec.get("representative_stations") or []) if s.get("station_id")}
+        station_metadata = {}
+        for s in (spec.get("representative_stations") or []):
+            if not s.get("station_id"): continue
+            item=dict(s)
+            if not item.get("geocode"):
+                item["geocode"]=item.get("township_geocode") or item.get("town_code")
+            station_metadata[str(s["station_id"])]=item
         location_station_map = {}
         for model_map in (spec.get("expected_pairings") or {}).values():
             location_station_map.update(model_map or {})
