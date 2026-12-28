@@ -1,0 +1,3 @@
+[
+  {"station_id":"S1","station_name":"fixture representative station","station_lat":24.684,"station_lon":121.395,"station_alt_m":1310,"data_status":"OBSERVED","variables":{"temperature_c":10,"relative_humidity_pct":70,"wind_speed_ms":2,"precipitation_mm":0}}
+]

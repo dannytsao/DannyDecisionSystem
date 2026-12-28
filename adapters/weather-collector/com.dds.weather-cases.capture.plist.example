@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>com.dds.weather-cases.capture</string>
+<key>ProgramArguments</key><array><string>/PATH/TO/python3</string><string>/PATH/TO/cases_cli.py</string><string>capture</string><string>CASE_ID</string><string>--data-dir</string><string>/PATH/TO/data</string></array>
+<key>StartInterval</key><integer>3600</integer>
+<key>EnvironmentVariables</key><dict><key>CWA_API_KEY</key><string>SET_OUTSIDE_REPO</string></dict>
+<key>StandardOutPath</key><string>/PATH/TO/dds-capture.log</string><key>StandardErrorPath</key><string>/PATH/TO/dds-capture.err</string>
+</dict></plist>

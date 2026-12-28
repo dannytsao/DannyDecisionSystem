@@ -46,12 +46,13 @@ def create_case(place: str, target_date: str|datetime, *, gazetteer=None, online
     sel=select_representative_stations(target,station_observations or [])
     if station_observations is not None and not sel["selected_stations"]: raise ValueError("representative station selection returned no station")
     ws=dt.replace(hour=window_start_hour,minute=0,second=0,microsecond=0); we=(dt+timedelta(days=1)).replace(hour=window_end_hour,minute=0,second=0,microsecond=0)
-    stations=sel["selected_stations"]; models=tuple(expected_models or ("gfs_seamless","ecmwf_ifs025",f"cwa_{cwa_datasets['week']}")); point_key=f"case:{cid}:elev_{round(rp.elevation_m)}m"; location_keys=[point_key]
+    stations=sel["selected_stations"]; models=tuple(expected_models or ("gfs_seamless","ecmwf_ifs025",f"cwa_{cwa_datasets['short']}",f"cwa_{cwa_datasets['week']}")); point_key=f"case:{cid}:elev_{round(rp.elevation_m)}m"; location_keys=[point_key]
     township_key=f"township:{rp.township_geocode}:{rp.town}"
     if rp.township_geocode: location_keys.append(township_key)
     pairings=expected_pairings or {m:{point_key:[s["station_id"] for s in stations]} for m in models if not m.startswith("cwa_")}
     if not expected_pairings:
-        pairings[f"cwa_{cwa_datasets['week']}"]={township_key:[s["station_id"] for s in stations]}
+        for dataset in (cwa_datasets["short"], cwa_datasets["week"]):
+            pairings[f"cwa_{dataset}"]={township_key:[s["station_id"] for s in stations]}
     expected_hours=[]; cursor=ws
     while cursor <= we:
         expected_hours.append(cursor.isoformat()); cursor += timedelta(hours=1)

@@ -37,8 +37,14 @@ def capture_station_observations(
     current = now if now.tzinfo else now.replace(tzinfo=timezone(timedelta(hours=8)))
     current = current.astimezone(timezone(timedelta(hours=8)))
     start, end = _parse_time(spec["window_start"]), _parse_time(spec["window_end"])
-    if current < start or current > end:
-        return {"status": "NOOP_OUTSIDE_WINDOW", "reason": "target window is not active; no post-window backfill", "captured": 0}
+    if current < start:
+        return {"status": "NOOP_BEFORE_WINDOW", "reason": "target window has not started", "captured": 0}
+    if current > end:
+        path=Path(archive_path); existing_rows=[json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()] if path.exists() else []
+        expected={(_parse_time(h), str(s.get("station_id"))) for h in (spec.get("expected_hours") or []) for s in (spec.get("representative_stations") or [])}
+        observed={(_parse_time(str(x.get("obs_time"))), str(x.get("station_id"))) for x in existing_rows if x.get("obs_time")}
+        missing=sorted({h.isoformat() for h,sid in expected-observed})
+        return {"status": "NOOP_AFTER_WINDOW", "reason": "target window ended; no post-window backfill", "captured": 0, "backfill_attempted": False, "missing_hours": missing, "gap_count": len(missing)}
     station_ids = {str(x.get("station_id")) for x in (spec.get("representative_stations") or [])}
     result = client.fetch_station_observations(dataset_id="O-A0001-001", case_id=spec["case_id"])
     rows = [dict(x) for x in (result.get("observations") or []) if str(x.get("station_id")) in station_ids]
@@ -53,6 +59,8 @@ def capture_station_observations(
     added = []
     with path.open("a", encoding="utf-8") as handle:
         for row in rows:
+            if not row.get("obs_time") or not (start <= _parse_time(str(row["obs_time"])) <= end):
+                continue
             key = (str(row.get("station_id")), str(row.get("obs_time")))
             if not row.get("obs_time") or key in existing:
                 continue

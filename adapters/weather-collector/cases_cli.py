@@ -10,6 +10,13 @@ from scheduler import tick as scheduler_tick
 from capture import capture_snapshot, FixtureCaptureClient, capture_station_observations
 from compare import compare_case
 from review import build_review
+def _load_observations(path):
+    text=Path(path).read_text(encoding="utf-8").strip()
+    if not text: return []
+    data=json.loads(text) if text.startswith("[") else [json.loads(line) for line in text.splitlines() if line.strip()]
+    if isinstance(data, dict): data=[data]
+    if not isinstance(data,list) or not all(isinstance(x,dict) for x in data): raise ValueError("observations must be objects")
+    return data
 def main(argv=None):
     p=argparse.ArgumentParser(); sub=p.add_subparsers(dest="cmd",required=True)
     c=sub.add_parser("create"); c.add_argument("place"); c.add_argument("date"); c.add_argument("--gazetteer",required=True); c.add_argument("--cwa-locations",default="[]"); c.add_argument("--stations",default=None); c.add_argument("--live-cwa",action="store_true",help="fetch authenticated automatic stations for representative-station selection"); c.add_argument("--data-dir",default="data")
@@ -23,7 +30,15 @@ def main(argv=None):
     if a.cmd=="create":
         locations = json.loads(a.cwa_locations)
         cwa_client = __import__('cwa').CWAClient() if a.live_cwa else None
-        spec=create_case(a.place,a.date,gazetteer=__import__('geo').GazetteerResolver(a.gazetteer),cwa_locations=locations or None,station_observations=json.loads(Path(a.stations).read_text()) if a.stations else None, cwa_client=cwa_client); store.put_spec(spec); print(json.dumps(spec,ensure_ascii=False,indent=2)); return 0
+        stations_path=a.stations or str(Path(__file__).parent/"evidence/stations.example.json")
+        stations=json.loads(Path(stations_path).read_text()) if not a.live_cwa else None
+        try:
+            spec=create_case(a.place,a.date,gazetteer=__import__('geo').GazetteerResolver(a.gazetteer),cwa_locations=locations or None,station_observations=stations, cwa_client=cwa_client)
+        except (ValueError, RuntimeError) as exc:
+            print(json.dumps({"status":"ERROR","error":str(exc)},ensure_ascii=False)); return 2
+        if not spec.get("representative_stations") or not spec.get("expected_pairings"):
+            print(json.dumps({"status":"ERROR","error":"no representative stations selected"},ensure_ascii=False)); return 2
+        store.put_spec(spec); print(json.dumps(spec,ensure_ascii=False,indent=2)); return 0
     if a.cmd=="show": print(json.dumps(store.get_spec(a.case_id),ensure_ascii=False,indent=2)); return 0
     if a.cmd=="export":
         out={"spec":store.get_spec(a.case_id),"snapshots":[store.get(a.case_id+":"+x) for x in store.list(a.case_id)],"events":store.read_events(a.case_id)}; print(json.dumps(out,ensure_ascii=False,indent=2)); return 0
@@ -50,7 +65,7 @@ def main(argv=None):
     if a.cmd in ("compare", "review"):
         spec=store.get_spec(a.case_id); snaps=[store.get(a.case_id+":"+x) for x in store.list(a.case_id)]
         outcomes=json.loads(Path(a.outcomes).read_text(encoding="utf-8")) if a.outcomes else None
-        result=compare_case(spec,snaps,json.loads(Path(a.observations).read_text(encoding="utf-8")), outcomes=outcomes)
+        result=compare_case(spec,snaps,_load_observations(a.observations), outcomes=outcomes)
         if a.cmd=="review": result=build_review(spec,result.get("scores",[]), outcomes=outcomes);
         print(json.dumps(result,ensure_ascii=False,indent=2)); return 0
 if __name__=="__main__": raise SystemExit(main())
