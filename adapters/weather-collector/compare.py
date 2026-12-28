@@ -2,20 +2,30 @@
 from __future__ import annotations
 from typing import Any, Iterable, Mapping
 from backtest import run_backtest_report
-from scoring import score_pairs, _station_id
+from scoring import score_pairs, _station_id, _aligned, _number
 from backfill import run_backfill
 from config import load_config
 
-def _derive_verified_outcome(observations):
-    """Derive only clear weather outcomes; otherwise preserve an auditable gap."""
+def _derive_verified_outcome(observations, *, paired_rows=0):
+    """Derive only from paired, observed rows; cloudy/unknown evidence stays unverified."""
+    if paired_rows <= 0:
+        return None, "no_paired_observations"
     vals = [r.get("variables") or {} for r in observations if r.get("data_status", "OBSERVED") == "OBSERVED"]
-    precip = [float(v["precipitation_mm"]) for v in vals if v.get("precipitation_mm") is not None]
-    wind = [float(v["wind_speed_ms"]) for v in vals if v.get("wind_speed_ms") is not None]
-    if not precip or not wind:
-        return None, "missing_precipitation_or_wind_observation"
+    precip = [_number((v or {}).get("precipitation_mm")) for v in vals]
+    wind = [_number((v or {}).get("wind_speed_ms")) for v in vals]
+    precip = [v for v in precip if v is not None]
+    wind = [v for v in wind if v is not None]
     if any(p >= 0.5 for p in precip) or any(w >= 10.0 for w in wind):
         return "UNFAVORABLE", None
-    return "FAVORABLE", None
+    clouds = [_number((v or {}).get("cloud_cover_pct")) for v in vals]
+    clouds = [v for v in clouds if v is not None]
+    if not clouds:
+        return None, "cloud_cover_not_observed"
+    if any(c >= 65.0 for c in clouds):
+        return "UNFAVORABLE", None
+    if all(c <= 30.0 for c in clouds) and precip and wind:
+        return "FAVORABLE", None
+    return None, "cloud_cover_not_decisive"
 
 def _explicit_outcome(outcomes, snapshot_id, case_id):
     values = outcomes or {}
@@ -86,16 +96,20 @@ def compare_case(spec: Mapping[str, Any], snapshots: Iterable[Mapping[str, Any]]
         lapse_rate = spec.get("temperature_lapse_rate_c_per_km", cfg_lapse)
         if float(lapse_rate) <= 0:
             raise ValueError("temperature_lapse_rate_c_per_km must be positive")
-        outcome, reason = _explicit_outcome(outcomes, snap.get("snapshot_id"), spec["case_id"])
-        if outcome is None:
-            outcome, reason = _derive_verified_outcome(observations)
-        score = dict(score_pairs(
+        score = score_pairs(
             rows,
             observations,
             timeliness=snap.get("timeliness", "ON_TIME"),
             target_elevation_m=resolved.get("elevation_m"),
             lapse_rate_c_per_km=float(lapse_rate),
-        ), snapshot_id=snap.get("snapshot_id"), case_id=spec["case_id"],
+        )
+        outcome, reason = _explicit_outcome(outcomes, snap.get("snapshot_id"), spec["case_id"])
+        if outcome is None and reason is None:
+            paired_observations = [o for _f, o in _aligned(rows, observations)]
+            outcome, reason = _derive_verified_outcome(
+                paired_observations, paired_rows=score.get("paired_rows", 0)
+            )
+        score.update(snapshot_id=snap.get("snapshot_id"), case_id=spec["case_id"],
             decision_class=snap.get("decision_class") or (snap.get("decision") or {}).get("decision_class"),
             verified_outcome=outcome, unverified_reason=reason)
         scores.append(score)
